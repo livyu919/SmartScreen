@@ -1,6 +1,7 @@
 #import "Panel.h"
 #import <Vision/Vision.h>
 #import <Photos/Photos.h>
+#import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 
 @protocol SS17OfflineRequest <NSObject>
@@ -68,42 +69,73 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-@interface SS17Panel () <UIGestureRecognizerDelegate>
+@interface SS17Panel () <UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
 - (void)requestText:(NSString *)text chinese:(BOOL)chinese reply:(void (^)(NSString *, NSString *))reply;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
 - (void)showPageText;
 - (void)updateCropControls;
+- (void)paintCell:(UICollectionViewCell *)cell atIndex:(NSUInteger)index;
+- (void)shareItem:(id)item fromButton:(UIButton *)button;
+- (void)stopTranslation;
 - (void)recognizeCrop:(UIImage *)crop;
+- (void)showPicture:(NSUInteger)index;
+- (void)showOverview;
+- (void)updateHighlights;
+- (void)previewCurrentPicture;
+- (void)presentCopyBar:(NSURL *)url message:(NSString *)message;
+- (void)editImage:(UIImage *)image;
+- (void)closePhoto;
+- (void)showNotice:(NSString *)text success:(BOOL)success;
 @end
 
 @implementation SS17Panel {
     UIStackView *_stack;
-    UITextView *_words;
+    UICollectionView *_words;
+    UIFont *_wordFont;
+    UIView *_surface;
+    UIButton *_handle, *_selectAll;
+    NSLayoutConstraint *_sheetHeight;
+    UIViewPropertyAnimator *_snapAnimator;
+    UIPanGestureRecognizer *_wordSheetPan;
+    CGFloat _panStart;
+    BOOL _expanded, _resizing, _translationWasExpanded;
+    NSArray<UIMenuElement *> *_pageActions;
     NSMutableArray<NSValue *> *_ranges;
     NSMutableIndexSet *_picked;
-    UILabel *_preview;
-    NSString *_source, *_originalSource;
-    UIButton *_actions, *_split, *_deleteSelection, *_copySelection;
-    NSArray<NSValue *> *_originalRanges;
-    NSIndexSet *_originalPicked;
-    CGPoint _originalOffset, _dragPosition;
+    NSString *_source;
+    UIButton *_actions, *_split, *_shareSelection, *_copySelection, *_translate;
+    BOOL _characters;
+    CGPoint _dragPosition;
     NSUInteger _dragAnchor;
     BOOL _dragging;
     NSIndexSet *_beforeDrag;
+    UISelectionFeedbackGenerator *_dragFeedback;
+    CFTimeInterval _lastDragFeedback;
+    UIStackView *_copyBar;
+    BOOL _openingSearch;
     NSUInteger _dragEnd;
     CADisplayLink *_dragScroll;
     NSArray<UIImage *> *_pictures;
     NSArray<NSString *> *_captions, *_pageCodes;
     NSString *_pageText;
+    BOOL _pageSheet, _pageExpanded;
+    CGPoint _pageOffset;
     NSUInteger _pictureIndex;
     NSProgress *_fullTask, *_cropTask;
-    __weak UIButton *_cropWords, *_cropTranslate;
+    UIControl *_overview, *_photoLayer;
+    NSArray<NSValue *> *_scanBoxes;
+    CAShapeLayer *_scanDim;
+    UIView *_quickBar, *_notice;
+    UIButton *_photoShortcut;
+    __weak UIButton *_photoMore;
+    BOOL _exportingPhoto, _resumeExport, _exportSucceeded;
+    NSString *_exportNotice;
+    NSHashTable<UIImage *> *_savedPhotos;
     BOOL _cropFailed;
     BOOL _hasFullImage;
     CGPoint _cropStart;
     UIView *_cropBox;
     UIImage *_manualCrop;
-    NSArray<UIButton *> *_translationButtons;
     NSArray *_translationJob;
     UIView *_sheetView;
 }
@@ -126,33 +158,154 @@ static UIStackView *Row(NSArray *items) {
     row.alignment = UIStackViewAlignmentCenter; row.spacing = 10;
     return row;
 }
+static UIButton *SSHeaderButton(NSString *name, NSString *icon, void (^action)(void)) {
+    UIButton *button = Button(@"",action);
+    [button setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
+    [button.widthAnchor constraintEqualToConstant:40].active = YES;
+    button.tintColor = UIColor.secondaryLabelColor;
+    button.accessibilityLabel = name;
+    return button;
+}
+static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
+    UIButton *button = Button(name,action);
+    UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+    style.title = name;
+    style.image = [UIImage systemImageNamed:icon];
+    style.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium];
+    style.imagePlacement = NSDirectionalRectEdgeTop;
+    style.imagePadding = 4;
+    style.contentInsets = NSDirectionalEdgeInsetsMake(4,0,4,0);
+    style.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attrs) {
+        NSMutableDictionary *out = attrs.mutableCopy;
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        return out;
+    };
+    button.configuration = style; button.tintColor = UIColor.labelColor;
+    [button.heightAnchor constraintEqualToConstant:54].active = YES;
+    return button;
+}
+- (CGFloat)maximumHeight {
+    return MAX(0,CGRectGetHeight(self.bounds) - self.safeAreaInsets.top - 6);
+}
+- (CGFloat)minimumHeight {
+    return MIN([self maximumHeight],MAX(CGRectGetHeight(self.bounds)*.5,278+self.safeAreaInsets.bottom));
+}
+- (CGFloat)restingHeight { return _expanded ? [self maximumHeight] : [self minimumHeight]; }
+- (void)layoutSubviews {
+    if (!_resizing && _sheetHeight && _sheetHeight.constant != [self restingHeight]) _sheetHeight.constant = [self restingHeight];
+    [super layoutSubviews];
+    [self updateHighlights];
+}
+- (void)interruptSnap {
+    if (_snapAnimator.state == UIViewAnimatingStateActive) {
+        [_snapAnimator stopAnimation:NO];
+        [_snapAnimator finishAnimationAtPosition:UIViewAnimatingPositionCurrent];
+    }
+    _snapAnimator = nil;
+}
+- (void)setSheetExpanded:(BOOL)expanded animated:(BOOL)animated {
+    [self interruptSnap];
+    _resizing = NO; _expanded = expanded;
+    _handle.accessibilityValue = expanded ? @"已展开" : @"半屏";
+    _sheetHeight.constant = [self restingHeight];
+    if (!animated || UIAccessibilityIsReduceMotionEnabled() || !self.window) { [self setNeedsLayout]; return; }
+    __weak typeof(self) weak = self;
+    _snapAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:.26 curve:UIViewAnimationCurveEaseOut animations:^{
+        [weak layoutIfNeeded];
+    }];
+    _snapAnimator.userInteractionEnabled = YES;
+    [_snapAnimator startAnimation];
+}
+- (void)toggleHeight { [self setSheetExpanded:!_expanded animated:YES]; }
+- (void)tapShade {
+    if (_sheetView) [self stopTranslation];
+    else if (_photoLayer) [self closePhoto];
+    else if (_overview && !_surface.hidden) [self showOverview];
+    else [self removeFromSuperview];
+}
+- (UIPanGestureRecognizer *)enableSheetPan:(UIView *)view {
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveSheet:)];
+    pan.maximumNumberOfTouches = 1; pan.delegate = self;
+    [view addGestureRecognizer:pan];
+    return pan;
+}
+- (void)moveSheet:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        CALayer *shown = _surface.layer.presentationLayer;
+        _panStart = CGRectGetHeight(shown ? shown.bounds : _surface.bounds);
+        _resizing = YES;
+        [self interruptSnap];
+    }
+    if (!_resizing) return;
+    CGFloat y = [pan translationInView:self].y;
+    CGFloat low = [self minimumHeight], high = [self maximumHeight];
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+        _sheetHeight.constant = MAX(low,MIN(high,_panStart-y));
+        [self layoutIfNeeded];
+    } else {
+        BOOL expand = _expanded;
+        if (pan.state == UIGestureRecognizerStateEnded) {
+            CGFloat speed = [pan velocityInView:self].y;
+            CGFloat projected = _panStart - y - .16*speed;
+            expand = fabs(speed) > 480 ? speed < 0 : projected > (low+high)*.5;
+        }
+        [self setSheetExpanded:expand animated:YES];
+    }
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.28];
+        self.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.38];
         self.accessibilityViewIsModal = YES;
-        UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
-        glass.clipsToBounds = YES; glass.layer.cornerRadius = 22;
-        glass.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:glass];
-        _stack = [UIStackView new]; _stack.axis = UILayoutConstraintAxisVertical; _stack.spacing = 10;
-        _stack.translatesAutoresizingMaskIntoConstraints = NO; [glass.contentView addSubview:_stack];
-        UILayoutGuide *g = self.safeAreaLayoutGuide;
+        UIControl *shade = [[UIControl alloc] initWithFrame:self.bounds];
+        shade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [shade addTarget:self action:@selector(tapShade) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:shade];
+        _surface = [UIView new]; _surface.backgroundColor = UIColor.systemBackgroundColor;
+        _surface.clipsToBounds = YES; _surface.layer.cornerRadius = 22;
+        _surface.layer.cornerCurve = kCACornerCurveContinuous;
+        _surface.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        _surface.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:_surface];
+        _handle = [UIButton buttonWithType:UIButtonTypeCustom];
+        _handle.accessibilityLabel = @"调整识屏面板高度";
+        _handle.accessibilityValue = @"半屏";
+        [_handle addTarget:self action:@selector(toggleHeight) forControlEvents:UIControlEventTouchUpInside];
+        _handle.translatesAutoresizingMaskIntoConstraints = NO; [_surface addSubview:_handle];
+        UIView *pill = [UIView new]; pill.backgroundColor = UIColor.systemGray3Color;
+        pill.layer.cornerRadius = 2.5; pill.userInteractionEnabled = NO;
+        pill.translatesAutoresizingMaskIntoConstraints = NO; [_handle addSubview:pill];
+        [self enableSheetPan:_handle];
+        _stack = [UIStackView new]; _stack.axis = UILayoutConstraintAxisVertical; _stack.spacing = 5;
+        _stack.translatesAutoresizingMaskIntoConstraints = NO; [_surface addSubview:_stack];
+        _sheetHeight = [_surface.heightAnchor constraintEqualToConstant:[self restingHeight]];
         [NSLayoutConstraint activateConstraints:@[
-            [glass.leftAnchor constraintEqualToAnchor:g.leftAnchor constant:14], [glass.rightAnchor constraintEqualToAnchor:g.rightAnchor constant:-14],
-            [glass.topAnchor constraintEqualToAnchor:g.topAnchor constant:12], [glass.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-12],
-            [_stack.topAnchor constraintEqualToAnchor:glass.contentView.topAnchor constant:12], [_stack.bottomAnchor constraintEqualToAnchor:glass.contentView.bottomAnchor constant:-14],
-            [_stack.leftAnchor constraintEqualToAnchor:glass.contentView.leftAnchor constant:16], [_stack.rightAnchor constraintEqualToAnchor:glass.contentView.rightAnchor constant:-16]]];
+            [_surface.leftAnchor constraintEqualToAnchor:self.leftAnchor], [_surface.rightAnchor constraintEqualToAnchor:self.rightAnchor],
+            [_surface.bottomAnchor constraintEqualToAnchor:self.bottomAnchor], _sheetHeight,
+            [_handle.leftAnchor constraintEqualToAnchor:_surface.leftAnchor], [_handle.rightAnchor constraintEqualToAnchor:_surface.rightAnchor],
+            [_handle.topAnchor constraintEqualToAnchor:_surface.topAnchor], [_handle.heightAnchor constraintEqualToConstant:24],
+            [pill.centerXAnchor constraintEqualToAnchor:_handle.centerXAnchor], [pill.centerYAnchor constraintEqualToAnchor:_handle.centerYAnchor],
+            [pill.widthAnchor constraintEqualToConstant:40], [pill.heightAnchor constraintEqualToConstant:5],
+            [_stack.topAnchor constraintEqualToAnchor:_handle.bottomAnchor], [_stack.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-6],
+            [_stack.leftAnchor constraintEqualToAnchor:_surface.leftAnchor constant:16], [_stack.rightAnchor constraintEqualToAnchor:_surface.rightAnchor constant:-16]]];
     }
     return self;
 }
 - (void)header:(NSString *)title {
     [self stopTranslation];
+    _pageSheet = NO;
+    [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
+    _quickBar.hidden = _photoShortcut.hidden = YES;
+    _surface.hidden = NO;
     _beforeDrag = nil;
-    _cropWords = nil; _cropTranslate = nil;
+    _dragFeedback = nil;
     [_dragScroll invalidate]; _dragScroll = nil; _dragging = NO;
-    _originalSource = nil; _originalRanges = nil; _originalPicked = nil;
+    _characters = NO;
+    _words.dataSource = nil; _words.delegate = nil;
     for (UIView *v in _stack.arrangedSubviews) [v removeFromSuperview];
+    _words = nil; _wordSheetPan = nil; _selectAll = nil; _pageActions = nil;
     UILabel *label = Label(title); label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    label.numberOfLines = 1; label.adjustsFontSizeToFitWidth = YES; label.minimumScaleFactor = .75;
+    [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     __weak typeof(self) weak = self;
     NSMutableArray *items = [NSMutableArray arrayWithObject:label];
     [_fullTask cancel]; _fullTask = nil;
@@ -162,15 +315,15 @@ static UIStackView *Row(NSArray *items) {
         config.displayMode = UIPasteControlDisplayModeIconOnly;
         UIPasteControl *paste = [[UIPasteControl alloc] initWithConfiguration:config];
         paste.target = self; paste.accessibilityLabel = @"粘贴整图识别";
-        UIStackView *group = Row(@[Label(@"整图"),paste]); group.spacing = 2;
-        [items addObject:group];
+        [items addObject:paste];
     } else self.pasteConfiguration = nil;
-    if (_source) [items addObject:Button(@"设置", ^{ [weak settings]; })];
-    [items addObject:Button(@"关闭", ^{ [weak removeFromSuperview]; })];
-    [_stack addArrangedSubview:Row(items)];
+    if (_source) [items addObject:SSHeaderButton(@"设置", @"gearshape", ^{ [weak settings]; })];
+    [items addObject:SSHeaderButton(@"关闭", @"xmark.circle.fill", ^{ [weak removeFromSuperview]; })];
+    UIStackView *header = Row(items); header.spacing = 4;
+    [self enableSheetPan:header]; [_stack addArrangedSubview:header];
 }
 - (void)settings {
-    _words = nil; _ranges = nil; _picked = nil; _source = nil; _preview = nil; _actions = nil;
+    _words = nil; _ranges = nil; _picked = nil; _source = nil; _actions = nil;
     [self header:@"当前应用设置"];
     UIScrollView *scroll = [UIScrollView new]; [_stack addArrangedSubview:scroll];
     UIStackView *list = [UIStackView new]; list.axis = UILayoutConstraintAxisVertical; list.spacing = 20;
@@ -204,12 +357,12 @@ static UIStackView *Row(NSArray *items) {
 }
 - (NSString *)selection {
     if (!_picked.count) return @"";
-    if (_picked.count == _ranges.count && !_originalRanges) return _source.copy;
+    if (_picked.count == _ranges.count) return _source.copy;
     NSMutableString *s = [NSMutableString string];
     NSUInteger previous = NSNotFound;
     for (NSUInteger i = _picked.firstIndex; i != NSNotFound; i = [_picked indexGreaterThanIndex:i]) {
         NSRange r = _ranges[i].rangeValue;
-        if (_originalRanges && previous != NSNotFound && previous+1 < i) {
+        if (previous != NSNotFound && previous+1 < i) {
             NSUInteger start = NSMaxRange(_ranges[previous].rangeValue);
             NSRange gap = NSMakeRange(start, r.location-start);
             if ([_source rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet options:0 range:gap].location != NSNotFound) [s appendString:@"\n"];
@@ -222,6 +375,14 @@ static UIStackView *Row(NSArray *items) {
         [s appendString:[_source substringWithRange:r]]; previous = i;
     }
     return s;
+}
+static NSURL *SSBrowserSearchURL(NSString *text) {
+    NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!term.length || term.length > 1500) return nil;
+    NSCharacterSet *safe = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"];
+    NSString *query = [term stringByAddingPercentEncodingWithAllowedCharacters:safe];
+    if (!query.length || query.length > 8000) return nil;
+    return [NSURL URLWithString:[@"https://www.baidu.com/s?wd=" stringByAppendingString:query]];
 }
 - (UIAction *)external:(NSString *)title url:(NSURL *)url detail:(NSString *)detail {
     __weak typeof(self) weak = self;
@@ -312,35 +473,29 @@ static NSString *SSOfflineString(id value, unsigned depth) {
 }
 - (void)refresh {
     _translationJob = nil;
-    NSMutableAttributedString *str = _words.attributedText.mutableCopy;
-    [str removeAttribute:NSBackgroundColorAttributeName range:NSMakeRange(0,str.length)];
-    [_picked enumerateIndexesUsingBlock:^(NSUInteger i, __unused BOOL *stop){
-        [str addAttribute:NSBackgroundColorAttributeName value:[UIColor.systemTealColor colorWithAlphaComponent:.35] range:self->_ranges[i].rangeValue];
-    }];
-    CGPoint offset = _words.contentOffset; _words.attributedText = str; _words.contentOffset = offset;
-    NSString *s = self.selection;
-    _preview.text = s.length ? s : (_originalRanges ? @"未选择词语" : @"未选择文字");
-    _split.enabled = _originalRanges != nil || [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
-    BOOL canTranslate = [(s.length ? s : _source) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
-    for (UIButton *button in _translationButtons) button.enabled = canTranslate;
-    if (_translationButtons.count == 2) {
-        [_translationButtons[0] setTitle:s.length ? @"选文译中" : @"全文译中" forState:UIControlStateNormal];
-        [_translationButtons[1] setTitle:s.length ? @"选文译英" : @"全文译英" forState:UIControlStateNormal];
+    for (UICollectionViewCell *cell in _words.visibleCells) {
+        NSIndexPath *path = [_words indexPathForCell:cell];
+        if (path && path.item < _ranges.count) [self paintCell:cell atIndex:path.item];
     }
-    _copySelection.enabled = _deleteSelection.enabled = _picked.count > 0;
+    BOOL all = _ranges.count && _picked.count == _ranges.count;
+    [_selectAll setTitle:all ? @"全不选" : @"全选" forState:UIControlStateNormal];
+    _selectAll.enabled = _split.enabled = _ranges.count > 0;
+    _copySelection.enabled = _shareSelection.enabled = _picked.count > 0;
+    if (_dragging) return;
+    NSString *s = self.selection;
+    BOOL canTranslate = _ranges.count > 0;
+    _translate.enabled = canTranslate;
+    _translate.accessibilityLabel = s.length ? @"翻译选文" : @"翻译全文";
     __weak SS17Panel *targetPanel = self;
     UIAction *zh = [UIAction actionWithTitle:@"本机翻译 · 英译中" image:nil identifier:nil handler:^(__unused UIAction *action){ [targetPanel translateToChinese:YES]; }];
     UIAction *en = [UIAction actionWithTitle:@"本机翻译 · 中译英" image:nil identifier:nil handler:^(__unused UIAction *action){ [targetPanel translateToChinese:NO]; }];
     if (!canTranslate) zh.attributes = en.attributes = UIMenuElementAttributesDisabled;
-    NSMutableArray *items = [@[zh, en] mutableCopy];
-    [_actions removeActionForIdentifier:@"SS17ShareURL" forControlEvents:UIControlEventTouchUpInside];
-    _actions.showsMenuAsPrimaryAction = YES;
-    _actions.accessibilityHint = nil;
-    if (s.length && s.length <= 1500) {
-        NSString *query = [s stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
-        [items addObject:[self external:@"百度搜索" url:[NSURL URLWithString:[@"https://www.baidu.com/s?wd=" stringByAppendingString:query]] detail:@"将所选文字发送至百度搜索？"]];
-    }
-    [_actions setTitle:@"更多" forState:UIControlStateNormal];
+    _translate.menu = [UIMenu menuWithTitle:s.length ? @"翻译选文" : @"翻译全文" children:@[zh,en]];
+    NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
+    if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
+    [items addObjectsFromArray:@[zh,en]];
+    NSURL *search = SSBrowserSearchURL(s);
+    if (search) [items addObject:[self external:@"百度搜索" url:search detail:@"将所选文字发送至百度搜索？"]];
     _actions.menu = [UIMenu menuWithChildren:items];
     _actions.enabled = items.count > 0;
     if (!s.length) return;
@@ -415,21 +570,13 @@ static NSString *SSOfflineString(id value, unsigned depth) {
                 for (NSString *number in phones) {
                     [menu addObject:[panel external:[@"拨号 " stringByAppendingString:number] url:[NSURL URLWithString:[@"tel:" stringByAppendingString:number]] detail:@"继续将打开电话拨号。"]];
                 }
-                panel->_actions.menu = [UIMenu menuWithChildren:menu];
-                panel->_actions.enabled = menu.count > 0;
-                panel->_actions.showsMenuAsPrimaryAction = !links.count;
-                if (links.count) {
-                    [panel->_actions setTitle:@"网址" forState:UIControlStateNormal];
-                    panel->_actions.accessibilityHint = @"轻点分享，长按查看更多操作";
-                    panel->_actions.accessibilityValue = nil;
-                    [panel->_actions removeActionForIdentifier:@"SS17ShareURL" forControlEvents:UIControlEventTouchUpInside];
-                    NSArray<NSURL *> *urls = links.array;
-                    UIMenu *current = panel->_actions.menu;
-                    [panel->_actions addAction:[UIAction actionWithTitle:@"" image:nil identifier:@"SS17ShareURL" handler:^(__unused UIAction *a) {
-                        SS17Panel *p = weak;
-                        if (p && p->_actions.menu == current) [p shareSelectedLinks:urls];
-                    }] forControlEvents:UIControlEventTouchUpInside];
+                if (links.count > 1) {
+                    NSArray *urls = links.array;
+                    [menu addObject:[UIAction actionWithTitle:@"选择网址分享" image:[UIImage systemImageNamed:@"link"] identifier:nil handler:^(__unused UIAction *a){
+                        [weak shareSelectedLinks:urls];
+                    }]];
                 }
+                panel->_actions.menu = [UIMenu menuWithChildren:menu];
             });
         });
     });
@@ -458,73 +605,143 @@ static NSString *SSOfflineString(id value, unsigned depth) {
     [vc presentViewController:picker animated:YES completion:nil];
 }
 - (void)shareLink:(NSURL *)url {
+    [self shareItem:url fromButton:_actions];
+}
+- (void)shareItem:(id)item fromButton:(UIButton *)button {
     UIWindow *window = self.window;
-    if (!window.isKeyWindow || window.windowScene.screen.isCaptured) return;
+    if (!item || ![self canUseOCR] || button.window != window) return;
     UIViewController *vc = window.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
     if (vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
-    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
     sheet.popoverPresentationController.sourceView = vc.view;
-    sheet.popoverPresentationController.sourceRect = [_actions convertRect:_actions.bounds toView:vc.view];
+    sheet.popoverPresentationController.sourceRect = [button convertRect:button.bounds toView:vc.view];
     [self removeFromSuperview];
     [vc presentViewController:sheet animated:YES completion:nil];
 }
+- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
+    return view == _words ? _ranges.count : 0;
+}
+- (CGSize)collectionView:(UICollectionView *)view layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)path {
+    CGFloat available = MAX(1, floor(CGRectGetWidth(view.bounds)));
+    NSString *word = [_source substringWithRange:_ranges[path.item].rangeValue];
+    NSDictionary *attributes = @{NSFontAttributeName:_wordFont};
+    CGFloat width = MAX(32,ceil([word sizeWithAttributes:attributes].width)+16);
+    CGFloat height = ceil(_wordFont.lineHeight);
+    if (width > available) {
+        CGRect rect = [word boundingRectWithSize:CGSizeMake(MAX(1,available-16),CGFLOAT_MAX)
+                                        options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                     attributes:attributes context:nil];
+        height = MAX(height,ceil(rect.size.height));
+    }
+    return CGSizeMake(MIN(available,width), MAX(35,height+12));
+}
+- (void)paintCell:(UICollectionViewCell *)cell atIndex:(NSUInteger)index {
+    BOOL selected = [_picked containsIndex:index];
+    UILabel *label = (UILabel *)[cell.contentView viewWithTag:710];
+    label.textColor = selected ? UIColor.whiteColor : UIColor.labelColor;
+    cell.contentView.backgroundColor = selected ? UIColor.systemBlueColor : UIColor.secondarySystemBackgroundColor;
+    cell.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
+}
+- (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"term" forIndexPath:path];
+    UILabel *label = (UILabel *)[cell.contentView viewWithTag:710];
+    if (!label) {
+        label = Label(nil); label.tag = 710;
+        label.textAlignment = NSTextAlignmentCenter; label.numberOfLines = 0;
+        label.lineBreakMode = NSLineBreakByCharWrapping;
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        UIView *box = cell.contentView;
+        box.layer.cornerRadius = 6; box.layer.cornerCurve = kCACornerCurveContinuous;
+        [box addSubview:label];
+        [NSLayoutConstraint activateConstraints:@[
+            [label.leftAnchor constraintEqualToAnchor:box.leftAnchor constant:7],
+            [label.rightAnchor constraintEqualToAnchor:box.rightAnchor constant:-7],
+            [label.topAnchor constraintEqualToAnchor:box.topAnchor],
+            [label.bottomAnchor constraintEqualToAnchor:box.bottomAnchor]]];
+        cell.isAccessibilityElement = YES;
+    }
+    label.font = _wordFont;
+    label.text = [_source substringWithRange:_ranges[path.item].rangeValue];
+    cell.accessibilityLabel = label.text;
+    [self paintCell:cell atIndex:path.item];
+    return cell;
+}
+- (void)collectionView:(UICollectionView *)view willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
+    if (view == _words) [self paintCell:cell atIndex:path.item];
+}
+- (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)path {
+    [view deselectItemAtIndexPath:path animated:NO];
+    if (view != _words || _dragging || _resizing || path.item >= _ranges.count) return;
+    if ([_picked containsIndex:path.item]) [_picked removeIndex:path.item];
+    else [_picked addIndex:path.item];
+    [self refresh];
+}
 - (NSUInteger)wordAtPoint:(CGPoint)point {
-    point.x -= _words.textContainerInset.left;
-    point.y -= _words.textContainerInset.top;
-    NSLayoutManager *lm = _words.layoutManager;
-    if (!lm.numberOfGlyphs) return NSNotFound;
-    CGRect used = [lm usedRectForTextContainer:_words.textContainer];
-    point.x = MAX(CGRectGetMinX(used), MIN(point.x, CGRectGetMaxX(used)));
-    point.y = MAX(CGRectGetMinY(used), MIN(point.y, CGRectGetMaxY(used)));
-    NSUInteger glyph = [lm glyphIndexForPoint:point inTextContainer:_words.textContainer fractionOfDistanceThroughGlyph:NULL];
-    if (glyph >= lm.numberOfGlyphs) glyph = lm.numberOfGlyphs - 1;
-    NSUInteger index = [lm characterIndexForGlyphAtIndex:glyph];
-    for (NSUInteger i = 0; i < _ranges.count; i++) if (NSLocationInRange(index, _ranges[i].rangeValue)) return i;
+    NSIndexPath *hit = [_words indexPathForItemAtPoint:point];
+    if (hit) return hit.item;
+    // Bridge the small spaces between chips while dragging, not the entire blank viewport.
     NSUInteger nearest = NSNotFound;
-    CGFloat distance = CGFLOAT_MAX;
-    for (NSUInteger i = 0; i < _ranges.count; i++) {
-        NSRange range = _ranges[i].rangeValue;
-        NSRange glyphRange = [lm glyphRangeForCharacterRange:range actualCharacterRange:NULL];
-        CGRect box = [lm boundingRectForGlyphRange:glyphRange inTextContainer:_words.textContainer];
-        CGFloat dx = MAX(0, MAX(CGRectGetMinX(box) - point.x, point.x - CGRectGetMaxX(box)));
-        CGFloat dy = MAX(0, MAX(CGRectGetMinY(box) - point.y, point.y - CGRectGetMaxY(box)));
-        CGFloat value = dx * dx + dy * dy;
-        if (value < distance) { distance = value; nearest = i; }
+    CGFloat best = _dragging ? CGFLOAT_MAX : 100;
+    for (UICollectionViewCell *cell in _words.visibleCells) {
+        CGRect box = cell.frame;
+        CGFloat dx = MAX(0,MAX(CGRectGetMinX(box)-point.x,point.x-CGRectGetMaxX(box)));
+        CGFloat dy = MAX(0,MAX(CGRectGetMinY(box)-point.y,point.y-CGRectGetMaxY(box)));
+        CGFloat delta = dx*dx + dy*dy;
+        if (delta < best) {
+            NSIndexPath *path = [_words indexPathForCell:cell];
+            if (path) { best = delta; nearest = path.item; }
+        }
     }
     return nearest;
-}
-- (void)tapWord:(UITapGestureRecognizer *)tap {
-    NSUInteger index = [self wordAtPoint:[tap locationInView:_words]];
-    if (index == NSNotFound) return;
-    if ([_picked containsIndex:index]) [_picked removeIndex:index]; else [_picked addIndex:index];
-    [self refresh];
 }
 - (void)extendDragTo:(NSUInteger)index {
     if (!_dragging || index >= _ranges.count || index == _dragEnd) return;
     _dragEnd = index;
     NSUInteger first = MIN(_dragAnchor,index);
+    NSIndexSet *previous = _picked;
     _picked = _beforeDrag.mutableCopy;
     [_picked addIndexesInRange:NSMakeRange(first, MAX(_dragAnchor,index) - first + 1)];
+    if ([_picked isEqualToIndexSet:previous]) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (_dragFeedback && now - _lastDragFeedback >= .045 && [self canUseOCR]) {
+        _lastDragFeedback = now;
+        [_dragFeedback selectionChanged];
+        [_dragFeedback prepare];
+    }
     [self refresh];
 }
 - (void)dragScrollTick:(CADisplayLink *)link {
     if (!_dragging) { [link invalidate]; _dragScroll = nil; return; }
     CGPoint point = _dragPosition;
-    CGFloat edge = 44, height = _words.bounds.size.height;
-    CGFloat velocity = point.y < edge ? -8 : (point.y > height - edge ? 8 : 0);
-    if (!velocity) return;
+    CGFloat height = _words.bounds.size.height, edge = MIN(44,height/3);
+    CGFloat distance = MIN(point.y,height-point.y);
+    if (edge <= 0 || distance >= edge) { [link invalidate]; _dragScroll = nil; return; }
+    CFTimeInterval dt = MIN(1.0/30.0, MAX(0,link.targetTimestamp-link.timestamp));
+    CGFloat speed = 120 + 360 * MIN(1,MAX(0,1-distance/edge));
+    CGFloat velocity = (point.y < edge ? -1 : 1) * speed * dt;
     CGPoint offset = _words.contentOffset;
     offset.y = MAX(0, MIN(MAX(0, _words.contentSize.height - _words.bounds.size.height), offset.y + velocity));
-    if (CGPointEqualToPoint(offset,_words.contentOffset)) return;
+    if (CGPointEqualToPoint(offset,_words.contentOffset)) { [link invalidate]; _dragScroll = nil; return; }
     [_words setContentOffset:offset animated:NO];
     NSUInteger index = [self wordAtPoint:CGPointMake(point.x + offset.x,point.y + offset.y)];
     [self extendDragTo:index];
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if (gesture.view == _words && [gesture isKindOfClass:UIPanGestureRecognizer.class] && gesture != _words.panGestureRecognizer) {
-        CGPoint d = [(UIPanGestureRecognizer *)gesture translationInView:_words];
-        return fabs(d.x) > fabs(d.y);
+        CGPoint d = [(UIPanGestureRecognizer *)gesture translationInView:self];
+        if (CGPointEqualToPoint(d,CGPointZero)) d = [(UIPanGestureRecognizer *)gesture velocityInView:self];
+        if (gesture == _wordSheetPan) {
+            if (_dragging || _resizing || fabs(d.y) <= fabs(d.x)) return NO;
+            if (!_expanded) return d.y < 0;
+            return d.y > 0 && _words.contentOffset.y <= 0.5;
+        }
+        return !_resizing && fabs(d.x) > fabs(d.y);
+    }
+    if ([gesture isKindOfClass:UIPanGestureRecognizer.class]) {
+        CGPoint d = [(UIPanGestureRecognizer *)gesture translationInView:self];
+        if (CGPointEqualToPoint(d,CGPointZero)) d = [(UIPanGestureRecognizer *)gesture velocityInView:self];
+        return !_dragging && !_resizing && fabs(d.y) > fabs(d.x);
     }
     return [super gestureRecognizerShouldBegin:gesture];
 }
@@ -537,11 +754,14 @@ static NSString *SSOfflineString(id value, unsigned depth) {
         _dragAnchor = [self wordAtPoint:CGPointMake(point.x-delta.x,point.y-delta.y)];
         if (_dragAnchor == NSNotFound) return;
         _beforeDrag = _picked.copy; _dragEnd = NSNotFound;
+        NSDictionary *options = SSOptions();
+        _dragFeedback = (![options[@"silent"] boolValue] && [options[@"dragHaptic"] boolValue]) ? [UISelectionFeedbackGenerator new] : nil;
+        [_dragFeedback prepare];
         _dragging = YES;
     }
     if (_dragging && index != NSNotFound && (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged)) {
         [self extendDragTo:index];
-        CGFloat edge = 44;
+        CGFloat edge = MIN(44,_words.bounds.size.height/3);
         if ((_dragPosition.y < edge || _dragPosition.y > _words.bounds.size.height - edge) && !_dragScroll) {
             _dragScroll = [CADisplayLink displayLinkWithTarget:self selector:@selector(dragScrollTick:)];
             [_dragScroll addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -551,12 +771,16 @@ static NSString *SSOfflineString(id value, unsigned depth) {
         if (pan.state == UIGestureRecognizerStateEnded) [self extendDragTo:index];
         else if (_beforeDrag) { _picked = _beforeDrag.mutableCopy; [self refresh]; }
         _beforeDrag = nil;
+        _dragFeedback = nil;
         _dragging = NO;
         [_dragScroll invalidate]; _dragScroll = nil;
         _dragAnchor = NSNotFound;
+        [self refresh];
     }
 }
 - (void)toggleAll {
+    if (_dragging) return;
+    if (_picked.count == _ranges.count) { [self clearSelection]; return; }
     [_picked addIndexesInRange:NSMakeRange(0,_ranges.count)];
     [self refresh];
 }
@@ -564,45 +788,64 @@ static NSString *SSOfflineString(id value, unsigned depth) {
     [_picked removeAllIndexes];
     [self refresh];
 }
-- (void)splitSelection {
-    if (_dragging) return;
-    CGPoint offset = CGPointZero;
-    if (_originalRanges) {
-        _source = _originalSource;
-        _ranges = _originalRanges.mutableCopy;
-        _picked = _originalPicked.mutableCopy;
-        offset = _originalOffset;
-        _originalRanges = nil; _originalPicked = nil; _originalSource = nil;
-    } else {
-        if (!_picked.count) return;
-        NSString *selected = self.selection;
-        _originalSource = _source; _originalRanges = _ranges; _originalPicked = _picked;
-        _originalOffset = _words.contentOffset;
-        _source = selected;
-        _ranges = [NSMutableArray array];
-        __block NSUInteger cursor = 0;
-        void (^gap)(NSUInteger) = ^(NSUInteger end) {
-            [self->_source enumerateSubstringsInRange:NSMakeRange(cursor,end-cursor) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *s, NSRange r, __unused NSRange outer, __unused BOOL *stop){
-                if ([s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)
-                    [self->_ranges addObject:[NSValue valueWithRange:r]];
-            }];
-        };
-        [_source enumerateSubstringsInRange:NSMakeRange(0,_source.length) options:NSStringEnumerationByWords|NSStringEnumerationLocalized usingBlock:^(__unused NSString *word, NSRange r, __unused NSRange outer, __unused BOOL *stop){
-            gap(r.location); [self->_ranges addObject:[NSValue valueWithRange:r]]; cursor = NSMaxRange(r);
+- (void)rebuildWordRanges:(NSIndexSet *)selected {
+    _picked = [NSMutableIndexSet indexSet];
+    _ranges = [NSMutableArray array];
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    void (^add)(NSRange) = ^(NSRange r) {
+        if (!r.length) return;
+        if ([selected containsIndexesInRange:r]) [self->_picked addIndex:self->_ranges.count];
+        [self->_ranges addObject:[NSValue valueWithRange:r]];
+    };
+    void (^characters)(NSRange) = ^(NSRange span) {
+        if (!span.length) return;
+        [self->_source enumerateSubstringsInRange:span options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *s, NSRange r, __unused NSRange outer, __unused BOOL *stop){
+            if ([s stringByTrimmingCharactersInSet:space].length) add(r);
         }];
-        gap(_source.length);
-        _picked = [[NSMutableIndexSet alloc] initWithIndexesInRange:NSMakeRange(0,_ranges.count)];
+    };
+    __block NSUInteger cursor = 0;
+    if (!_characters) {
+        [_source enumerateSubstringsInRange:NSMakeRange(0,_source.length) options:NSStringEnumerationByWords | NSStringEnumerationLocalized usingBlock:^(__unused NSString *word, NSRange r, __unused NSRange outer, __unused BOOL *stop){
+            if (!r.length) return;
+            r = [self->_source rangeOfComposedCharacterSequencesForRange:r];
+            if (r.location < cursor) return;
+            characters(NSMakeRange(cursor, r.location-cursor));
+            // A partially selected word stays split so mode changes never expand the selection.
+            if ([selected intersectsIndexesInRange:r] && ![selected containsIndexesInRange:r]) characters(r);
+            else add(r);
+            cursor = NSMaxRange(r);
+        }];
     }
-    [_split setTitle:_originalRanges ? @"返回" : @"分词" forState:UIControlStateNormal];
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new]; style.lineSpacing = 10;
-    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:_source attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:20], NSForegroundColorAttributeName:UIColor.labelColor, NSParagraphStyleAttributeName:style}];
-    if (_originalRanges) for (NSValue *value in _ranges) {
-        NSRange r = value.rangeValue;
-        [text addAttribute:NSKernAttributeName value:@8 range:[_source rangeOfComposedCharacterSequenceAtIndex:NSMaxRange(r)-1]];
+    characters(NSMakeRange(cursor,_source.length-cursor));
+}
+- (void)splitSelection {
+    if (_dragging || _resizing || !_ranges.count) return;
+    NSMutableIndexSet *selection = [NSMutableIndexSet indexSet];
+    [_picked enumerateIndexesUsingBlock:^(NSUInteger i, __unused BOOL *stop) {
+        [selection addIndexesInRange:self->_ranges[i].rangeValue];
+    }];
+    NSUInteger first = NSNotFound;
+    for (NSIndexPath *path in _words.indexPathsForVisibleItems) first = MIN(first,path.item);
+    NSUInteger anchor = first < _ranges.count ? _ranges[first].rangeValue.location : 0;
+    _characters = !_characters;
+    [self rebuildWordRanges:selection];
+    UIButtonConfiguration *mode = _split.configuration;
+    mode.title = _characters ? @"分词" : @"逐字";
+    _split.configuration = mode;
+    _split.accessibilityLabel = _characters ? @"按词选择" : @"逐字选择";
+    [_words reloadData];
+    [_words layoutIfNeeded];
+    if (_ranges.count) {
+        NSUInteger index = 0;
+        while (index+1 < _ranges.count && NSMaxRange(_ranges[index].rangeValue) <= anchor) index++;
+        [_words scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0] atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
     }
-    _words.attributedText = text;
-    [_words layoutIfNeeded]; _words.contentOffset = offset;
     [self refresh];
+}
+- (void)shareSelection {
+    NSString *text = self.selection;
+    if (!text.length || ![self canUseOCR]) return;
+    [self shareItem:text fromButton:_shareSelection];
 }
 - (void)offerPictures:(NSArray<UIImage *> *)pictures texts:(NSArray<NSString *> *)texts {
     if (!pictures.count || pictures.count != texts.count) return;
@@ -637,48 +880,215 @@ static NSString *SSOfflineString(id value, unsigned depth) {
         });
     }];
 }
+- (void)presentScan:(UIImage *)screen text:(NSString *)text codes:(NSArray<NSString *> *)codes
+              boxes:(NSArray<NSValue *> *)boxes pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions {
+    if (!screen || ![self canUseOCR]) { [self removeFromSuperview]; return; }
+    _pageText = text.copy; _pageCodes = codes.copy;
+    self.visiblePage = screen;
+    NSMutableArray *images = [NSMutableArray array], *texts = [NSMutableArray array];
+    if (pictures.count == captions.count) {
+        [images addObjectsFromArray:pictures]; [texts addObjectsFromArray:captions];
+    }
+    [images addObject:screen]; [texts addObject:text ?: @""];
+    _pictures = images.copy; _captions = texts.copy; _pictureIndex = 0;
+
+    _overview = [[UIControl alloc] initWithFrame:self.bounds];
+    _overview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_overview addTarget:self action:@selector(tapShade) forControlEvents:UIControlEventTouchUpInside];
+    [self insertSubview:_overview belowSubview:_surface];
+    UIImageView *frozen = [[UIImageView alloc] initWithImage:screen];
+    frozen.frame = _overview.bounds; frozen.autoresizingMask = _overview.autoresizingMask;
+    [_overview addSubview:frozen];
+    _scanBoxes = boxes.copy;
+    _scanDim = [CAShapeLayer layer];
+    _scanDim.fillRule = kCAFillRuleEvenOdd;
+    _scanDim.fillColor = [UIColor.blackColor colorWithAlphaComponent:.44].CGColor;
+    [frozen.layer addSublayer:_scanDim];
+    [self updateHighlights];
+
+    __weak typeof(self) weak = self;
+    UIButton *words = Button(@"分词文本", ^{ [weak showPageText]; });
+    UIButton *photo = Button(@"图片", ^{ [weak previewCurrentPicture]; });
+    for (UIButton *button in @[words,photo]) {
+        UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
+        cfg.title = button.currentTitle;
+        cfg.image = [UIImage systemImageNamed:button == words ? @"textformat" : @"photo.fill"];
+        cfg.imagePadding = 6; cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        cfg.baseForegroundColor = UIColor.labelColor;
+        cfg.baseBackgroundColor = UIColor.systemBackgroundColor;
+        cfg.contentInsets = NSDirectionalEdgeInsetsMake(9,14,9,14);
+        button.configuration = cfg;
+    }
+    _quickBar = Row(@[words,photo]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [_overview addSubview:_quickBar];
+    _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
+    _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
+    _photoShortcut.tintColor = UIColor.whiteColor;
+    _photoShortcut.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.48];
+    _photoShortcut.layer.cornerRadius = 20; [_overview addSubview:_photoShortcut];
+    UILayoutGuide *safe = _overview.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_quickBar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [_quickBar.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-12],
+        [_quickBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10],
+        [_photoShortcut.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
+        [_photoShortcut.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [_photoShortcut.heightAnchor constraintEqualToConstant:40]]];
+    [self showOverview];
+}
+- (void)updateHighlights {
+    CGRect bounds = _overview.bounds;
+    if (!_scanDim || CGRectIsEmpty(bounds) || CGRectEqualToRect(_scanDim.frame,bounds)) return;
+    UIBezierPath *mask = [UIBezierPath bezierPathWithRect:bounds];
+    for (NSValue *box in _scanBoxes) {
+        CGRect r = CGRectApplyAffineTransform(box.CGRectValue,CGAffineTransformMakeScale(bounds.size.width,bounds.size.height));
+        r = CGRectIntersection(bounds,CGRectInset(r,-2,-1));
+        if (!CGRectIsEmpty(r)) [mask appendPath:[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:3]];
+    }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _scanDim.frame = bounds; _scanDim.path = mask.CGPath;
+    [CATransaction commit];
+}
+- (void)previewCurrentPicture { [self showPicture:_pictureIndex]; }
+- (void)showOverview {
+    if (!_overview) { [self showPageText]; return; }
+    if (!_surface.hidden && _pageSheet && _words.superview) {
+        _pageExpanded = _sheetView ? _translationWasExpanded : _expanded;
+        _pageOffset = _words.contentOffset;
+    }
+    [self interruptSnap]; [self stopTranslation];
+    [_fullTask cancel]; _fullTask = nil;
+    [_dragScroll invalidate]; _dragScroll = nil; _dragging = NO; _resizing = NO;
+    _dragFeedback = nil; _beforeDrag = nil;
+    [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
+    _surface.hidden = YES; _quickBar.hidden = _photoShortcut.hidden = NO;
+    self.pasteConfiguration = nil;
+    [self setSheetExpanded:NO animated:NO];
+}
+- (void)closePhoto {
+    if (!_exportingPhoto) [self showOverview];
+}
+- (void)showNotice:(NSString *)text success:(BOOL)success {
+    if (![self canUseOCR]) return;
+    [_notice removeFromSuperview];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:success ? @"checkmark.circle.fill" : @"exclamationmark.circle.fill"]];
+    icon.tintColor = success ? UIColor.systemBlueColor : UIColor.systemOrangeColor;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    UILabel *message = Label(text); message.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    message.textAlignment = NSTextAlignmentCenter;
+    UIStackView *card = Row(@[icon,message]); card.axis = UILayoutConstraintAxisVertical;
+    card.layoutMarginsRelativeArrangement = YES; card.layoutMargins = UIEdgeInsetsMake(18,26,18,26);
+    card.backgroundColor = UIColor.systemBackgroundColor; card.layer.cornerRadius = 14;
+    card.userInteractionEnabled = NO; card.translatesAutoresizingMaskIntoConstraints = NO;
+    _notice = card; [self addSubview:card];
+    [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:34],[icon.heightAnchor constraintEqualToConstant:34],
+        [card.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],[card.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [card.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-48]]];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,text);
+    __weak typeof(self) weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1300*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        SS17Panel *panel = weak;
+        if (panel && panel->_notice == card) { [card removeFromSuperview]; panel->_notice = nil; }
+    });
+}
+
+- (BOOL)suspendPhotoExport {
+    if (!_exportingPhoto && !_resumeExport) return NO;
+    self.hidden = YES;
+    _resumeExport = YES;
+    return YES;
+}
+- (void)resumePhotoExportIfNeeded {
+    if (!_resumeExport || _exportingPhoto || ![self canUseOCR]) return;
+    _resumeExport = NO;
+    self.hidden = NO;
+    if (_exportNotice.length) [self showNotice:_exportNotice success:_exportSucceeded];
+    _exportNotice = nil;
+}
+- (void)finishPhoto:(UIImage *)photo saved:(BOOL)saved error:(NSString *)message {
+    _exportingPhoto = NO;
+    _photoLayer.userInteractionEnabled = YES;
+    if (!self.superview) return;
+    if (saved) {
+        if (!_savedPhotos) _savedPhotos = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+        [_savedPhotos addObject:photo];
+        [self showOverview];
+    }
+    // The permission alert may still own focus when Photos calls us back.
+    _exportSucceeded = saved;
+    _exportNotice = saved ? @"已保存到图库" : message;
+    _resumeExport = YES;
+    [self resumePhotoExportIfNeeded];
+}
 - (void)sharePhoto:(UIImage *)photo {
+    if (_exportingPhoto || ![self canUseOCR]) return;
     UIWindow *window = self.window;
-    if (!window.isKeyWindow || !window.windowScene || window.windowScene.screen.isCaptured) return;
     UIViewController *vc = window.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
-    if (vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
+    if (vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) {
+        [self showNotice:@"暂时无法打开分享" success:NO]; return;
+    }
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[photo] applicationActivities:nil];
     sheet.popoverPresentationController.sourceView = vc.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds),CGRectGetMidY(vc.view.bounds),1,1);
     void (^finishExport)(void) = SSBeginPhotoExport(window.windowScene);
-    sheet.completionWithItemsHandler = ^(__unused UIActivityType type, __unused BOOL completed, __unused NSArray *items, __unused NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), finishExport);
+    _exportingPhoto = YES;
+    self.hidden = YES;
+    __weak typeof(self) weak = self;
+    __block BOOL ended = NO;
+    void (^finish)(BOOL,NSString *) = ^(BOOL saved, NSString *message) {
+        if (ended) return;
+        ended = YES;
+        finishExport();
+        SS17Panel *panel = weak;
+        if (!panel.superview) return;
+        [panel finishPhoto:photo saved:saved error:message];
     };
-    [self removeFromSuperview];
+    sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, __unused NSArray *items, NSError *error) {
+        BOOL saved = completed && !error && [type isEqualToString:UIActivityTypeSaveToCameraRoll];
+        dispatch_async(dispatch_get_main_queue(), ^{ finish(saved,error ? @"操作失败，请重试" : nil); });
+    };
     [vc presentViewController:sheet animated:YES completion:nil];
-    // A refused presentation does not invoke the activity completion handler.
-    dispatch_async(dispatch_get_main_queue(), ^{ if (!sheet.presentingViewController) finishExport(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!sheet.presentingViewController) finish(NO,@"暂时无法打开分享");
+    });
 }
 - (void)savePhoto:(UIImage *)photo button:(UIButton *)button {
-    if (!self.window.isKeyWindow || !self.window.windowScene || self.window.windowScene.screen.isCaptured || !button.enabled) return;
+    if (![self canUseOCR] || !button.enabled || _exportingPhoto || [_savedPhotos containsObject:photo]) return;
+    if (![_photoLayer isDescendantOfView:self] || ![button isDescendantOfView:_photoLayer] ||
+        _pictureIndex >= _pictures.count || _pictures[_pictureIndex] != photo) return;
     NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
     if (![purpose isKindOfClass:NSString.class] || !purpose.length) { [self sharePhoto:photo]; return; }
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
     if (status == PHAuthorizationStatusDenied || status == PHAuthorizationStatusRestricted) { [self sharePhoto:photo]; return; }
-    button.enabled = NO;
-    [button setTitle:@"保存中" forState:UIControlStateNormal];
+    _exportingPhoto = YES; button.enabled = NO;
+    _photoLayer.userInteractionEnabled = NO;
+    UIButtonConfiguration *busy = button.configuration;
+    busy.showsActivityIndicator = YES; busy.title = @"保存中"; button.configuration = busy;
     void (^finishExport)(void) = SSBeginPhotoExport(self.window.windowScene);
-    void (^write)(PHAuthorizationStatus) = ^(PHAuthorizationStatus permission) {
-        if (permission != PHAuthorizationStatusAuthorized && permission != PHAuthorizationStatusLimited) {
-            [button setTitle:@"未授权" forState:UIControlStateNormal];
+    __weak typeof(self) weak = self;
+    void (^done)(BOOL,NSString *) = ^(BOOL saved, NSString *failure) {
+        finishExport();
+        if (!saved) {
+            UIButtonConfiguration *normal = button.configuration;
+            normal.showsActivityIndicator = NO; normal.title = @"重试"; button.configuration = normal;
             button.enabled = YES;
-            finishExport();
-            return;
         }
+        [weak finishPhoto:photo saved:saved error:failure];
+    };
+    void (^write)(PHAuthorizationStatus) = ^(PHAuthorizationStatus permission) {
+        SS17Panel *owner = weak;
+        if (!owner.window || owner->_pictureIndex >= owner->_pictures.count || owner->_pictures[owner->_pictureIndex] != photo) {
+            done(NO,nil); return;
+        }
+        if (permission != PHAuthorizationStatusAuthorized && permission != PHAuthorizationStatusLimited) {
+            done(NO,@"未授权，可通过分享保存"); return;
+        }
+        __block BOOL requested = NO;
         [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-            [PHAssetChangeRequest creationRequestForAssetFromImage:photo];
-        } completionHandler:^(BOOL saved, __unused NSError *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [button setTitle:saved ? @"已保存" : @"重试" forState:UIControlStateNormal];
-                button.enabled = !saved;
-                finishExport();
-            });
+            requested = [PHAssetChangeRequest creationRequestForAssetFromImage:photo] != nil;
+        } completionHandler:^(BOOL saved, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ done(requested && saved && !error,@"保存失败，请重试"); });
         }];
     };
     if (status == PHAuthorizationStatusNotDetermined) {
@@ -687,93 +1097,166 @@ static NSString *SSOfflineString(id value, unsigned depth) {
         }];
     } else write(status);
 }
-- (void)showPicture:(NSUInteger)index {
-    if (index >= _pictures.count) return;
-    _pictureIndex = index;
-    [self header:(_hasFullImage && index == 0) ? @"完整图片" : [NSString stringWithFormat:@"图片 %lu / %lu",(unsigned long)index+1,(unsigned long)_pictures.count]];
-    __weak typeof(self) weak = self;
-    UIImage *photo = _pictures[index];
-    NSString *caption = _captions[index];
-    UIImageView *preview = [[UIImageView alloc] initWithImage:photo];
-    preview.contentMode = UIViewContentModeScaleAspectFit;
-    preview.clipsToBounds = YES;
-    [preview setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
-    [preview setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [preview setContentHuggingPriority:UILayoutPriorityDefaultLow-1 forAxis:UILayoutConstraintAxisVertical];
-    [_stack addArrangedSubview:preview];
-    if (_pictures.count > 1) {
-        UIButton *prev = Button(@"上一张", ^{ [weak showPicture:index-1]; }); prev.enabled = index > 0;
-        UIButton *next = Button(@"下一张", ^{ [weak showPicture:index+1]; }); next.enabled = index+1 < _pictures.count;
-        UIStackView *nav = Row(@[prev,next]); nav.distribution = UIStackViewDistributionFillEqually;
-        [_stack addArrangedSubview:nav];
-    }
-    UIButton *copy = Button(@"复制图片", ^{
-        SS17Panel *panel = weak;
-        if (!panel.window.isKeyWindow || panel.window.windowScene.screen.isCaptured) return;
-        NSData *png = UIImagePNGRepresentation(photo);
-        if (!png) return;
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.png":png}] options:@{UIPasteboardOptionLocalOnly:@YES}];
-        [panel removeFromSuperview];
-    });
-    UIButton *words = Button(caption.length ? @"图中文字" : @"无文字", ^{
-        SS17Panel *panel = weak;
-        if (!panel || ![panel canUseOCR] || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
-        if (photo == panel->_manualCrop && panel->_cropFailed) { [panel recognizeCrop:photo]; return; }
-        NSString *value = panel->_captions[index];
-        if (value.length) [panel showText:value codes:@[] isCode:NO];
-    });
-    UIButton *translate = Button(@"图片翻译", ^{
-        SS17Panel *panel = weak;
-        if (!panel || ![panel canUseOCR] || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
-        [panel chooseTranslation:panel->_captions[index]];
-    });
-    words.enabled = translate.enabled = caption.length > 0;
-    if (photo == _manualCrop) {
-        _cropWords = words; _cropTranslate = translate;
-        [self updateCropControls];
-    }
-    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
-    [save setTitle:@"保存" forState:UIControlStateNormal];
-    [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
-    UIButton *share = Button(@"分享", ^{ [weak sharePhoto:photo]; });
-    [save setImage:[UIImage systemImageNamed:@"square.and.arrow.down"] forState:UIControlStateNormal];
-    [share setImage:[UIImage systemImageNamed:@"square.and.arrow.up"] forState:UIControlStateNormal];
-    [copy setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-    [copy setTitle:@"复制" forState:UIControlStateNormal];
-    UIStackView *actions = Row(@[save,share,copy]);
-    actions.distribution = UIStackViewDistributionFillEqually;
-    [save.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [_stack addArrangedSubview:actions];
-    UIStackView *bar = Row(@[words,translate,Button(@"整页文字", ^{ [weak showPageText]; })]);
-    bar.distribution = UIStackViewDistributionFillEqually; bar.spacing = 4;
-    [_stack addArrangedSubview:bar];
+
+- (NSString *)photoName:(UIImage *)image {
+    if (image == _visiblePage) return @"整页截图";
+    if (image == _manualCrop) return @"框选图片";
+    if (_hasFullImage && image == _pictures.firstObject) return @"粘贴整图";
+    return @"识别图片";
 }
-- (void)choosePicture {
-    if (!_visiblePage || !self.window.isKeyWindow || self.window.windowScene.screen.isCaptured) return;
+- (void)swipePhoto:(UISwipeGestureRecognizer *)gesture {
+    if (gesture.direction == UISwipeGestureRecognizerDirectionLeft) [self showPicture:_pictureIndex+1];
+    else if (_pictureIndex) [self showPicture:_pictureIndex-1];
+}
+- (void)showPicture:(NSUInteger)index {
+    if (index >= _pictures.count || _exportingPhoto || ![self canUseOCR]) return;
+    [self showOverview];
+    _pictureIndex = index;
+    UIImage *photo = _pictures[index];
+    _quickBar.hidden = _photoShortcut.hidden = YES;
+    _photoLayer = [[UIControl alloc] initWithFrame:self.bounds];
+    _photoLayer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _photoLayer.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.25];
+    [_photoLayer addTarget:self action:@selector(closePhoto) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_photoLayer];
+    _photoLayer.accessibilityViewIsModal = YES;
+    __weak typeof(self) weak = self;
+    UIButton *exit = SSHeaderButton(@"关闭预览",@"xmark.circle.fill", ^{ [weak closePhoto]; });
+    exit.tintColor = UIColor.whiteColor;
+    UILabel *title = Label([NSString stringWithFormat:@"%@   %lu / %lu",[self photoName:photo],(unsigned long)index+1,(unsigned long)_pictures.count]);
+    title.textColor = UIColor.whiteColor; title.numberOfLines = 1;
+    title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    UIStackView *header = Row(@[title,exit]);
+    header.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:header];
+    UIImageView *preview = [[UIImageView alloc] initWithImage:photo];
+    preview.contentMode = UIViewContentModeScaleAspectFit; preview.clipsToBounds = YES;
+    preview.layer.cornerRadius = 14; preview.layer.cornerCurve = kCACornerCurveContinuous;
+    preview.userInteractionEnabled = YES; preview.isAccessibilityElement = YES;
+    preview.accessibilityLabel = title.text;
+    preview.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:preview];
+    if (_pictures.count > 1) {
+        for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {
+            UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipePhoto:)];
+            swipe.direction = direction.unsignedIntegerValue;
+            [_photoLayer addGestureRecognizer:swipe];
+        }
+    }
+    UIButton *copy = SSTool(@"复制",@"doc.on.doc",^{
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR]) return;
+        NSData *png = UIImagePNGRepresentation(photo);
+        if (!png) { [panel showNotice:@"复制失败" success:NO]; return; }
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.png":png}] options:@{UIPasteboardOptionLocalOnly:@YES}];
+        [panel showNotice:@"已复制图片" success:YES];
+    });
+    UIButton *edit = SSTool(@"编辑",@"crop",^{ [weak editImage:photo]; });
+    BOOL saved = [_savedPhotos containsObject:photo];
+    UIButton *save = SSTool(saved ? @"已保存" : @"保存",saved ? @"checkmark.circle" : @"square.and.arrow.down",^{});
+    save.tintColor = UIColor.systemBlueColor; save.enabled = !saved;
+    [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
+    UIButton *share = SSTool(@"分享",@"square.and.arrow.up",^{ [weak sharePhoto:photo]; });
+    UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
+    UIStackView *tools = Row(@[copy,edit,save,share,more]);
+    tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
+    tools.backgroundColor = UIColor.systemBackgroundColor; tools.layer.cornerRadius = 14;
+    tools.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:tools];
+    _photoMore = more; [self updateCropControls];
+    UILayoutGuide *safe = _photoLayer.safeAreaLayoutGuide;
+    UILayoutGuide *group = [UILayoutGuide new]; [_photoLayer addLayoutGuide:group];
+    CGFloat ratio = photo.size.width / MAX(photo.size.height,1);
+    NSLayoutConstraint *wide = [preview.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:.85];
+    wide.priority = 800;
+    NSLayoutConstraint *barWidth = [tools.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:.9];
+    barWidth.priority = 999;
+    [NSLayoutConstraint activateConstraints:@[
+        [group.topAnchor constraintEqualToAnchor:header.topAnchor],[group.bottomAnchor constraintEqualToAnchor:tools.bottomAnchor],
+        [group.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],[group.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [group.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],[group.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
+        [header.leadingAnchor constraintEqualToAnchor:tools.leadingAnchor constant:8],[header.trailingAnchor constraintEqualToAnchor:tools.trailingAnchor],
+        [preview.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],[preview.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:6],
+        [preview.widthAnchor constraintEqualToAnchor:preview.heightAnchor multiplier:ratio],wide,
+        [preview.widthAnchor constraintLessThanOrEqualToAnchor:tools.widthAnchor],
+        [tools.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],barWidth,[tools.widthAnchor constraintLessThanOrEqualToConstant:480],
+        [tools.topAnchor constraintEqualToAnchor:preview.bottomAnchor constant:12]]];
+}
+
+- (void)updateCropControls {
+    if (!_photoMore || _pictureIndex >= _pictures.count) return;
+    NSUInteger index = _pictureIndex;
+    UIImage *photo = _pictures[index];
+    BOOL working = photo == _manualCrop && _cropTask != nil;
+    BOOL retry = photo == _manualCrop && _cropFailed;
+    BOOL hasText = _captions[index].length > 0;
+    __weak typeof(self) weak = self;
+    NSMutableArray<UIMenuElement *> *menu = [NSMutableArray array];
+    if (_pictures.count > 1) {
+        NSMutableArray *choices = [NSMutableArray array];
+        for (NSUInteger i=0; i<_pictures.count; i++) {
+            UIAction *pick = [UIAction actionWithTitle:[self photoName:_pictures[i]] image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(__unused UIAction *action) {
+                [weak showPicture:i];
+            }];
+            pick.state = i == index ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [choices addObject:pick];
+        }
+        [menu addObject:[UIMenu menuWithTitle:@"切换图片" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:choices]];
+    }
+    NSString *name = working ? @"识别中…" : (retry ? @"重试识别" : (hasText ? @"图中文字" : @"未识别到文字"));
+    UIAction *words = [UIAction actionWithTitle:name image:[UIImage systemImageNamed:@"text.viewfinder"] identifier:nil handler:^(__unused UIAction *action) {
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR] || !panel->_photoLayer || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
+        if (retry) { [panel recognizeCrop:photo]; return; }
+        [panel showText:panel->_captions[index] codes:photo == panel.visiblePage ? panel->_pageCodes : @[] isCode:NO];
+    }];
+    if (working || (!hasText && !retry)) words.attributes = UIMenuElementAttributesDisabled;
+    [menu addObject:words];
+    UIAction *translate = [UIAction actionWithTitle:@"图片翻译" image:[UIImage systemImageNamed:@"character.book.closed"] identifier:nil handler:^(__unused UIAction *action) {
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR] || !panel->_photoLayer || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
+        NSString *value = panel->_captions[index];
+        [panel showText:value codes:@[] isCode:NO];
+        [panel chooseTranslation:value];
+    }];
+    if (!hasText || working) translate.attributes = UIMenuElementAttributesDisabled;
+    [menu addObject:translate];
+    [menu addObject:[UIAction actionWithTitle:@"整页文字" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *action){ [weak showPageText]; }]];
+    _photoMore.menu = [UIMenu menuWithChildren:menu];
+}
+- (void)choosePicture { [self editImage:_visiblePage]; }
+- (void)editImage:(UIImage *)image {
+    if (!image || ![self canUseOCR] || _exportingPhoto) return;
+    BOOL fromPreview = _photoLayer != nil;
+    NSUInteger index = _pictureIndex;
     [self header:@"框选图片"];
-    UIImageView *canvas = [[UIImageView alloc] initWithImage:_visiblePage];
+    [self setSheetExpanded:YES animated:NO];
+    UIImageView *canvas = [[UIImageView alloc] initWithImage:image];
     canvas.contentMode = UIViewContentModeScaleAspectFit;
-    canvas.userInteractionEnabled = YES;
-    canvas.clipsToBounds = YES;
+    canvas.userInteractionEnabled = YES; canvas.clipsToBounds = YES;
     [canvas setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
     [canvas setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [canvas addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawCrop:)]];
-    _cropBox = [UIView new];
+    UIPanGestureRecognizer *crop = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drawCrop:)];
+    crop.maximumNumberOfTouches = 1; [canvas addGestureRecognizer:crop];
+    _cropBox = [UIView new]; _cropBox.userInteractionEnabled = NO;
     _cropBox.layer.borderColor = UIColor.systemBlueColor.CGColor;
     _cropBox.layer.borderWidth = 2;
     _cropBox.backgroundColor = [UIColor.systemBlueColor colorWithAlphaComponent:.14];
     [canvas addSubview:_cropBox];
     [_stack addArrangedSubview:canvas];
     __weak typeof(self) weak = self;
-    [_stack addArrangedSubview:Button(@"返回文字", ^{ [weak showPageText]; })];
+    [_stack addArrangedSubview:Button(fromPreview ? @"返回预览" : @"返回文字", ^{
+        if (fromPreview) [weak showPicture:index]; else [weak showPageText];
+    })];
 }
 - (void)drawCrop:(UIPanGestureRecognizer *)pan {
-    UIView *canvas = pan.view;
-    CGSize s = _visiblePage.size;
-    if (s.width <= 0 || s.height <= 0) return;
-    CGFloat k = MIN(canvas.bounds.size.width/s.width,canvas.bounds.size.height/s.height);
+    UIImageView *canvas = (UIImageView *)pan.view;
+    UIImage *original = canvas.image;
+    CGSize size = original.size;
+    if (!size.width || !size.height || _resizing) return;
+    if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        _cropBox.frame = CGRectZero; return;
+    }
+    CGFloat k = MIN(canvas.bounds.size.width/size.width,canvas.bounds.size.height/size.height);
     if (k <= 0) return;
-    CGRect fit = CGRectMake(CGRectGetMidX(canvas.bounds)-s.width*k/2,CGRectGetMidY(canvas.bounds)-s.height*k/2,s.width*k,s.height*k);
+    CGRect fit = CGRectMake(CGRectGetMidX(canvas.bounds)-size.width*k/2,CGRectGetMidY(canvas.bounds)-size.height*k/2,size.width*k,size.height*k);
     CGPoint p = [pan locationInView:canvas];
     if (pan.state == UIGestureRecognizerStateBegan) {
         CGPoint d = [pan translationInView:canvas];
@@ -781,30 +1264,36 @@ static NSString *SSOfflineString(id value, unsigned depth) {
     }
     CGRect r = CGRectIntersection(fit,CGRectStandardize(CGRectMake(_cropStart.x,_cropStart.y,p.x-_cropStart.x,p.y-_cropStart.y)));
     _cropBox.frame = CGRectIsEmpty(r) ? CGRectZero : r;
-    if (pan.state != UIGestureRecognizerStateEnded || MIN(r.size.width,r.size.height)<12 || !self.window.isKeyWindow || self.window.windowScene.screen.isCaptured) return;
-    CGFloat factor = _visiblePage.scale/k;
-    CGRect px = CGRectApplyAffineTransform(CGRectOffset(r,-fit.origin.x,-fit.origin.y),CGAffineTransformMakeScale(factor,factor));
-    CGImageRef part = CGImageCreateWithImageInRect(_visiblePage.CGImage,px);
-    if (!part) return;
-    UIImage *crop = [UIImage imageWithCGImage:part]; CGImageRelease(part);
-    NSMutableArray *images = _pictures.mutableCopy ?: [NSMutableArray array];
-    NSMutableArray *texts = _captions.mutableCopy ?: [NSMutableArray array];
-    NSUInteger index = _hasFullImage ? 1 : 0;
-    if (_manualCrop) { [images removeObjectAtIndex:index]; [texts removeObjectAtIndex:index]; }
-    _manualCrop = crop;
-    [images insertObject:crop atIndex:index]; [texts insertObject:@"" atIndex:index];
-    _pictures = images.copy; _captions = texts.copy;
+    if (pan.state != UIGestureRecognizerStateEnded || ![self canUseOCR]) return;
+    if (CGRectIsEmpty(r) || MIN(r.size.width,r.size.height)<12) { _cropBox.frame = CGRectZero; return; }
+    CGFloat factor = original.scale/k;
+    CGRect px = CGRectIntegral(CGRectApplyAffineTransform(CGRectOffset(r,-fit.origin.x,-fit.origin.y),CGAffineTransformMakeScale(factor,factor)));
+    px = CGRectIntersection(px,CGRectMake(0,0,size.width*original.scale,size.height*original.scale));
+    if (CGRectIsEmpty(px)) return;
+    UIImage *crop = nil;
+    if (original.imageOrientation == UIImageOrientationUp && original.CGImage) {
+        CGImageRef part = CGImageCreateWithImageInRect(original.CGImage,px);
+        if (part) { crop = [UIImage imageWithCGImage:part]; CGImageRelease(part); }
+    } else if (px.size.width*px.size.height <= 24000000) {
+        UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
+        fmt.scale = 1;
+        crop = [[[UIGraphicsImageRenderer alloc] initWithSize:px.size format:fmt] imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+            [original drawInRect:CGRectMake(-px.origin.x,-px.origin.y,size.width*original.scale,size.height*original.scale)];
+        }];
+    }
+    if (!crop) { [self showNotice:@"无法裁剪，请缩小范围" success:NO]; return; }
+    NSMutableArray *images = _pictures.mutableCopy;
+    NSMutableArray *texts = _captions.mutableCopy;
+    NSUInteger index = _manualCrop ? [images indexOfObjectIdenticalTo:_manualCrop] : NSNotFound;
+    if (index == NSNotFound) {
+        index = _hasFullImage ? 1 : 0;
+        [images insertObject:crop atIndex:index]; [texts insertObject:@"" atIndex:index];
+    } else { images[index] = crop; texts[index] = @""; }
+    _manualCrop = crop; _pictures = images.copy; _captions = texts.copy;
     [self recognizeCrop:crop];
     [self showPicture:index];
 }
-- (void)updateCropControls {
-    if (!_cropWords || _pictureIndex >= _pictures.count || _pictures[_pictureIndex] != _manualCrop) return;
-    BOOL hasText = _captions[_pictureIndex].length > 0;
-    NSString *label = _cropTask ? @"识别中…" : (_cropFailed ? @"重试识别" : (hasText ? @"图中文字" : @"无文字"));
-    [_cropWords setTitle:label forState:UIControlStateNormal];
-    _cropWords.enabled = !_cropTask && (hasText || _cropFailed);
-    _cropTranslate.enabled = !_cropTask && hasText;
-}
+
 - (void)recognizeCrop:(UIImage *)crop {
     [_cropTask cancel];
     NSProgress *task = [NSProgress progressWithTotalUnitCount:1];
@@ -834,95 +1323,168 @@ static NSString *SSOfflineString(id value, unsigned depth) {
     [self showPageText];
 }
 - (void)showPageText {
+    if (_pageSheet && _words.superview && _surface.hidden && _overview && !_copyBar) {
+        [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
+        _quickBar.hidden = _photoShortcut.hidden = YES;
+        _surface.hidden = NO;
+        self.pasteConfiguration = [[UIPasteConfiguration alloc] initWithTypeIdentifiersForAcceptingClass:UIImage.class];
+        UIStackView *header = (UIStackView *)_stack.arrangedSubviews.firstObject;
+        ((UILabel *)header.arrangedSubviews.firstObject).text = @"分词文本";
+        [self setSheetExpanded:_pageExpanded animated:NO];
+        [self layoutIfNeeded];
+        CGFloat end = MAX(0,_words.contentSize.height-_words.bounds.size.height);
+        [_words setContentOffset:CGPointMake(0,MAX(0,MIN(end,_pageOffset.y))) animated:NO];
+        [self refresh];
+        return;
+    }
     [self showText:_pageText codes:_pageCodes isCode:NO];
+    _pageSheet = YES;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    // Once the result is copied, only the temporary search strip accepts touches.
+    if (_copyBar) return CGRectContainsPoint(_copyBar.frame,point);
+    return [super pointInside:point withEvent:event];
+}
+- (void)openCopiedSearch:(NSURL *)url {
+    if (!url || _openingSearch || ![self canUseOCR]) return;
+    _openingSearch = YES;
+    __weak typeof(self) weak = self;
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened){
+        SS17Panel *panel = weak;
+        if (!panel || !panel.superview) return;
+        panel->_openingSearch = NO;
+        if (opened || ![panel canUseOCR]) [panel removeFromSuperview];
+        else [panel presentCopyBar:nil message:@"已复制，无法打开浏览器"];
+    }];
+}
+- (void)presentCopyBar:(NSURL *)url message:(NSString *)message {
+    [_copyBar removeFromSuperview];
+    __weak typeof(self) weak = self;
+    UILabel *status = Label(message);
+    status.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    status.numberOfLines = 2; status.adjustsFontSizeToFitWidth = YES;
+    NSMutableArray *items = [NSMutableArray arrayWithObject:status];
+    if (url) {
+        UIButton *search = Button(@"浏览器搜索 · 百度", ^{ [weak openCopiedSearch:url]; });
+        [search setImage:[UIImage systemImageNamed:@"magnifyingglass"] forState:UIControlStateNormal];
+        [items addObject:search];
+    }
+    [items addObject:SSHeaderButton(@"关闭提示",@"xmark.circle.fill",^{ [weak removeFromSuperview]; })];
+    UIStackView *bar = Row(items); _copyBar = bar;
+    bar.spacing = 8; bar.layoutMarginsRelativeArrangement = YES;
+    bar.layoutMargins = UIEdgeInsetsMake(5,14,5,5);
+    bar.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    bar.layer.cornerRadius = 14; bar.layer.shadowOpacity = .16; bar.layer.shadowRadius = 7;
+    bar.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:bar];
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.centerXAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.centerXAnchor],
+        [bar.widthAnchor constraintLessThanOrEqualToAnchor:self.safeAreaLayoutGuide.widthAnchor constant:-24],
+        [bar.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-12]]];
+    [self layoutIfNeeded];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
+    __weak UIStackView *ticket = bar;
+    NSTimeInterval duration = UIAccessibilityIsVoiceOverRunning() ? 10 : 4;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(duration*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        SS17Panel *panel = weak;
+        if (panel && ticket && panel->_copyBar == ticket) [panel removeFromSuperview];
+    });
+}
+- (void)buildToolbar {
+    __weak typeof(self) weak = self;
+    _copySelection = SSTool(@"复制", @"doc.on.doc", ^{
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR]) return;
+        NSString *text = panel.selection;
+        if (!text.length) return;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text}] options:@{UIPasteboardOptionLocalOnly:@YES}];
+        NSURL *url = SSBrowserSearchURL(text);
+        // The old paste or crop must not reopen the results over the search strip.
+        [panel->_fullTask cancel]; panel->_fullTask = nil;
+        [panel->_cropTask cancel]; panel->_cropTask = nil;
+        [panel->_notice removeFromSuperview]; panel->_notice = nil;
+        [panel interruptSnap];
+        panel->_surface.hidden = YES; panel->_overview.hidden = YES;
+        panel.backgroundColor = UIColor.clearColor; panel.accessibilityViewIsModal = NO;
+        panel.pasteConfiguration = nil;
+        [panel presentCopyBar:url message:url ? @"已复制" : @"已复制，选文过长或无有效搜索词"];
+        if (url && [SSOptions()[@"autoSearch"] boolValue]) [panel openCopiedSearch:url];
+    });
+    _split = SSTool(@"逐字", @"textformat", ^{ [weak splitSelection]; });
+    _shareSelection = SSTool(@"分享", @"square.and.arrow.up", ^{ [weak shareSelection]; });
+    _actions = SSTool(@"更多", @"ellipsis.circle", ^{});
+    _actions.showsMenuAsPrimaryAction = YES;
+    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
+    _translate = nil;
+    if ([SSOptions()[@"translationButtons"] boolValue]) {
+        _translate = SSTool(@"翻译", @"character.book.closed", ^{});
+        _translate.showsMenuAsPrimaryAction = YES;
+        [tools addObject:_translate];
+    }
+    [tools addObjectsFromArray:@[_shareSelection,_actions]];
+    UIView *divider = [UIView new]; divider.backgroundColor = UIColor.separatorColor;
+    [divider.heightAnchor constraintEqualToConstant:1.0/MAX(1,self.traitCollection.displayScale)].active = YES;
+    [_stack addArrangedSubview:divider];
+    UIStackView *bar = Row(tools); bar.spacing = 0;
+    bar.distribution = UIStackViewDistributionFillEqually;
+    [_stack addArrangedSubview:bar];
 }
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode {
-    _source = text ?: @"";
-    [self header:isCode ? @"二维码内容" : @"智慧识屏"];
+    _source = text.copy ?: @"";
+    [self header:isCode ? @"二维码内容" : @"分词文本"];
     __weak typeof(self) weak = self;
+    UIStackView *header = (UIStackView *)_stack.arrangedSubviews.firstObject;
+    _selectAll = Button(@"全选", ^{ [weak toggleAll]; });
+    [_selectAll.widthAnchor constraintGreaterThanOrEqualToConstant:54].active = YES;
+    [header addArrangedSubview:_selectAll];
     NSMutableArray *navigation = [NSMutableArray array];
-    if (isCode) [navigation addObject:Button(@"返回整页", ^{ [weak showPageText]; })];
+    if (isCode) [navigation addObject:[UIAction actionWithTitle:@"返回整页" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *a){ [weak showPageText]; }]];
     if (_pictures.count) {
-        NSUInteger index = _pictureIndex;
-        [navigation addObject:Button(@"返回图片", ^{ [weak showPicture:index]; })];
+        [navigation addObject:[UIAction actionWithTitle:@"图片" image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(__unused UIAction *a){ [weak previewCurrentPicture]; }]];
     }
-    if (_visiblePage && !isCode) [navigation addObject:Button(@"框选图片", ^{ [weak choosePicture]; })];
+    if (_visiblePage && !isCode) [navigation addObject:[UIAction actionWithTitle:@"框选图片" image:[UIImage systemImageNamed:@"crop"] identifier:nil handler:^(__unused UIAction *a){ [weak choosePicture]; }]];
     if (codes.count) {
-        UIButton *qr = Button(@"二维码", ^{}); qr.showsMenuAsPrimaryAction = YES;
         NSMutableArray *items = [NSMutableArray array];
         for (NSString *code in codes) {
             [items addObject:[UIAction actionWithTitle:code image:nil identifier:nil handler:^(__unused UIAction *a){
                 [weak showText:code codes:@[] isCode:YES]; [weak toggleAll];
             }]];
         }
-        qr.menu = [UIMenu menuWithChildren:items]; [navigation addObject:qr];
+        [navigation addObject:[UIMenu menuWithTitle:@"二维码" image:[UIImage systemImageNamed:@"qrcode"] identifier:nil options:0 children:items]];
     }
-    if (navigation.count) {
-        UIStackView *nav = Row(navigation); nav.spacing = 4;
-        nav.distribution = UIStackViewDistributionFillEqually;
-        [_stack addArrangedSubview:nav];
-    }
-    _words = [UITextView new]; _words.editable = NO; _words.selectable = NO;
+    _pageActions = navigation.copy;
+    [self rebuildWordRanges:nil];
     _dragAnchor = NSNotFound;
-    _words.backgroundColor = UIColor.clearColor;
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new]; style.lineSpacing = 10;
-    _words.attributedText = [[NSAttributedString alloc] initWithString:text.length ? text : (text ? @"未识别到文字" : @"识别失败") attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:20],NSForegroundColorAttributeName:UIColor.labelColor,NSParagraphStyleAttributeName:style}];
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapWord:)];
-    [_words addGestureRecognizer:tap];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWords:)];
-    pan.maximumNumberOfTouches = 1;
-    [tap requireGestureRecognizerToFail:pan];
-    pan.delegate = self;
-    [_words addGestureRecognizer:pan];
-    [_words.panGestureRecognizer requireGestureRecognizerToFail:pan];
-    _words.textContainerInset = UIEdgeInsetsMake(8,0,28,0);
-    [_stack addArrangedSubview:_words];
-    _ranges = [NSMutableArray array]; _picked = [NSMutableIndexSet indexSet];
-    __block NSUInteger end = 0;
-    void (^gap)(NSUInteger) = ^(NSUInteger limit){
-        [self->_source enumerateSubstringsInRange:NSMakeRange(end,limit-end) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *s, NSRange r, __unused NSRange outer, __unused BOOL *stop){
-            if ([s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) [self->_ranges addObject:[NSValue valueWithRange:r]];
-        }];
-    };
-    [_source enumerateSubstringsInRange:NSMakeRange(0,_source.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(__unused NSString *s, NSRange r, __unused NSRange outer, __unused BOOL *stop){
-        gap(r.location); [self->_ranges addObject:[NSValue valueWithRange:r]]; end = NSMaxRange(r);
-    }];
-    gap(_source.length);
-    _preview = Label(@""); _preview.numberOfLines = 2; _preview.textColor = UIColor.secondaryLabelColor;
-    [_stack addArrangedSubview:_preview];
-    if ([SSOptions()[@"translationButtons"] boolValue]) {
-        UIButton *toChinese = Button(@"本机英译中", ^{ [weak translateToChinese:YES]; });
-        UIButton *toEnglish = Button(@"本机中译英", ^{ [weak translateToChinese:NO]; });
-        _translationButtons = @[toChinese, toEnglish];
-        UIStackView *translations = Row(_translationButtons);
-        translations.distribution = UIStackViewDistributionFillEqually;
-        [_stack addArrangedSubview:translations];
-    } else {
-        _translationButtons = nil;
+    _wordFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont systemFontOfSize:16] maximumPointSize:24];
+    UICollectionViewFlowLayout *flow = [UICollectionViewFlowLayout new];
+    flow.minimumInteritemSpacing = 6; flow.minimumLineSpacing = 8;
+    flow.sectionInset = UIEdgeInsetsMake(5,0,12,0);
+    _words = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:flow];
+    [_words registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"term"];
+    _words.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    _words.backgroundColor = UIColor.clearColor; _words.alwaysBounceVertical = YES;
+    _words.dataSource = self; _words.delegate = self;
+    if (!_ranges.count) {
+        UILabel *empty = Label(text ? @"未识别到文字" : @"识别失败");
+        empty.textColor = UIColor.secondaryLabelColor; empty.textAlignment = NSTextAlignmentCenter;
+        _words.backgroundView = empty;
     }
-    _actions = Button(@"更多", ^{});
-    _actions.showsMenuAsPrimaryAction = YES;
-    UIButton *copy = Button(@"复制", ^{
-        NSString *s = weak.selection;
-        if (!s.length || ![weak canUseOCR]) return;
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":s}] options:@{UIPasteboardOptionLocalOnly:@YES}];
-        [weak removeFromSuperview];
-    });
-    _copySelection = copy;
-    _split = Button(@"分词", ^{ [weak splitSelection]; });
-    _deleteSelection = Button(@"取消", ^{ [weak clearSelection]; });
-    _deleteSelection.accessibilityLabel = @"取消选择";
-    _deleteSelection.tintColor = UIColor.systemRedColor;
-    UIStackView *bar = Row(@[Button(@"全选", ^{ [weak toggleAll]; }), _split, _deleteSelection, copy, _actions]);
-    bar.spacing = 4;
-    bar.distribution = UIStackViewDistributionFillEqually; [_stack addArrangedSubview:bar];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragWords:)];
+    pan.maximumNumberOfTouches = 1; pan.delegate = self;
+    [_words addGestureRecognizer:pan];
+    _wordSheetPan = [self enableSheetPan:_words];
+    [_words.panGestureRecognizer requireGestureRecognizerToFail:pan];
+    [_words.panGestureRecognizer requireGestureRecognizerToFail:_wordSheetPan];
+    [_stack addArrangedSubview:_words];
+    [self buildToolbar];
     [self refresh];
 }
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
     if (!self.superview) {
+        [self interruptSnap];
         [self stopTranslation];
         [_cropTask cancel]; _cropTask = nil; _beforeDrag = nil;
+        _dragFeedback = nil;
         [_fullTask cancel]; _fullTask = nil;
         [_dragScroll invalidate]; _dragScroll = nil; _dragging = NO;
         [NSNotificationCenter.defaultCenter postNotificationName:@"SS17RefreshButton" object:nil];

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 OwnGoal Studio
 #import "Panel.h"
+#import "SSBallStyle.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <Vision/Vision.h>
 #import <WebKit/WebKit.h>
@@ -251,6 +252,9 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
 @property(nonatomic,weak) SS17Panel *panel;
 @property(nonatomic,strong) NSArray<VNRequest *> *requests;
 @property(nonatomic) BOOL imageScanActive;
+@property(nonatomic) BOOL dockedLeft;
+@property(nonatomic) NSInteger edgePercent;
+@property(nonatomic) CGFloat dragStartY;
 @end
 
 @implementation SS17Edge
@@ -383,13 +387,14 @@ static UIPanGestureRecognizer *SSBallPan;
     NSDictionary *p = SSOptions();
     if ([p[@"disabled"] boolValue] || [p[@"excluded"] boolValue] || ![p[@"floating"] boolValue]) {
         [self detachBall];
-        if ([p[@"disabled"] boolValue]) { [_panel removeFromSuperview]; _panel = nil; }
+        if ([p[@"disabled"] boolValue] || _panel.hidden) { [_panel removeFromSuperview]; _panel = nil; }
         return;
     }
     if (!Active(w) || objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) {
         [self detachBall];
         return;
     }
+    [_panel resumePhotoExportIfNeeded];
     if (_imageScanActive || _panel.superview || SSPhotoExportActive(scene)) {
         _ball.hidden = YES;
         return;
@@ -407,51 +412,72 @@ static UIPanGestureRecognizer *SSBallPan;
         os_log(TweakLog(), "SmartScreen %{public}s ball attaching", APELIN_BUILD_ID);
 #endif
         _ball.translatesAutoresizingMaskIntoConstraints = NO;
-        _ball.backgroundColor = [UIColor.systemIndigoColor colorWithAlphaComponent:.9];
-        _ball.tintColor = UIColor.whiteColor;
-        _ball.layer.cornerRadius = 23;
-        _ball.layer.shadowOpacity = .22;
-        _ball.layer.shadowOffset = CGSizeMake(0,2);
-        _ball.layer.shadowRadius = 5;
         _ball.accessibilityLabel = @"智慧识屏";
-        [_ball setImage:[UIImage systemImageNamed:@"text.viewfinder"] forState:UIControlStateNormal];
         [_ball addTarget:self action:@selector(scanTap) forControlEvents:UIControlEventTouchUpInside];
         if (SSBallPan.view) [SSBallPan.view removeGestureRecognizer:SSBallPan];
         SSBallPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveBall:)];
         [_ball addGestureRecognizer:SSBallPan];
     }
+    NSInteger percent = SSEdgePercent(p[@"ballEdgePercent"]);
+    BOOL changed = percent != _edgePercent;
+    _edgePercent = percent;
     if (_ball.superview != w) {
-        BOOL right = !_dockX || _dockX.constant < 0;
         CGFloat offset = _dockY.constant;
         [w addSubview:_ball];
         UILayoutGuide *safe = w.safeAreaLayoutGuide;
-        _dockX = [_ball.centerXAnchor constraintEqualToAnchor:safe.leadingAnchor constant:31];
         _dockY = [_ball.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
-        _dockX.priority = _dockY.priority = 750;
+        _dockY.priority = 750;
         _dockY.constant = offset;
-        [NSLayoutConstraint activateConstraints:@[_dockX, _dockY,
+        [NSLayoutConstraint activateConstraints:@[_dockY,
             [_ball.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:6], [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-6]]];
-        [self dockRight:right];
+        [self dockRight:!_dockedLeft];
+    } else if (changed && SSBallPan.state != UIGestureRecognizerStateBegan && SSBallPan.state != UIGestureRecognizerStateChanged) {
+        [self dockRight:!_dockedLeft];
     }
     if (objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) { [self detachBall]; return; }
+    SSStyleBall(_ball,p[@"ballStyle"],p[@"ballImage"],[p[@"ballTransparent"] boolValue]);
     _ball.hidden = NO;
     [w bringSubviewToFront:_ball];
 }
 - (void)dockRight:(BOOL)right {
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UIWindow *w = self.view;
+    if (!w || _ball.superview != w) return;
+    // Both offsets are zero when half the ball is tucked away.
+    _dockedLeft = !right;
+    CGFloat inset = SSEdgeInset(_edgePercent);
+    NSLayoutXAxisAnchor *side = right ? w.rightAnchor : w.leftAnchor;
     _dockX.active = NO;
-    _dockX = [_ball.centerXAnchor constraintEqualToAnchor:right ? safe.rightAnchor : safe.leftAnchor constant:right ? -31 : 31];
+    _dockX = [_ball.centerXAnchor constraintEqualToAnchor:side constant:right ? -inset : inset];
     _dockX.active = YES;
 }
 - (void)moveBall:(UIPanGestureRecognizer *)pan {
-    CGRect r = self.view.safeAreaLayoutGuide.layoutFrame;
-    CGPoint pt = [pan locationInView:self.view];
-    if (pan.state == UIGestureRecognizerStateBegan) [self dockRight:NO];
-    _dockX.constant = MAX(31,MIN(r.size.width-31,pt.x-r.origin.x));
+    UIWindow *w = self.view;
+    if (!w || !_ball || pan.view != _ball || _ball.superview != w || SSBallHost != self) return;
+    CGRect r = w.safeAreaLayoutGuide.layoutFrame;
+    CGPoint pt = [pan locationInView:w];
+    if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        _dockY.constant = _dragStartY;
+        [self dockRight:!_dockedLeft];
+        return;
+    }
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _dragStartY = _dockY.constant;
+        _dockX.active = NO;
+        _dockX = [_ball.centerXAnchor constraintEqualToAnchor:w.leftAnchor];
+        _dockX.active = YES;
+    }
+    _dockX.constant = MAX(23, MIN(w.bounds.size.width-23, pt.x-CGRectGetMinX(w.bounds)));
     CGFloat limit = MAX(0,r.size.height/2-31);
     _dockY.constant = MAX(-limit,MIN(limit,pt.y-CGRectGetMidY(r)));
-    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled)
-        [self dockRight:pt.x >= CGRectGetMidX(r)];
+    if (pan.state == UIGestureRecognizerStateEnded) {
+        [w layoutIfNeeded];
+        [self dockRight:pt.x >= CGRectGetMidX(w.bounds)];
+        if (!UIAccessibilityIsReduceMotionEnabled()) {
+            [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:^{
+                [w layoutIfNeeded];
+            } completion:nil];
+        }
+    }
 }
 - (BOOL)ownsVisibleBall {
     UIWindow *w = self.view;
@@ -484,8 +510,11 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (void)deactivate:(NSNotification *)note {
     if (([note.name isEqual:UIWindowDidResignKeyNotification] || [note.name isEqual:UIWindowDidBecomeHiddenNotification]) && note.object != self.view) return;
-    if ([note.name isEqual:UISceneWillDeactivateNotification] && note.object != self.view.windowScene) return;
+    if ([note.object isKindOfClass:UIScene.class] && note.object != self.view.windowScene) return;
     [self detachBall];
+    BOOL transient = [note.name isEqual:UIApplicationWillResignActiveNotification] ||
+        [note.name isEqual:UISceneWillDeactivateNotification] || [note.name isEqual:UIWindowDidResignKeyNotification];
+    if (transient && [_panel suspendPhotoExport]) return;
     [_panel removeFromSuperview]; _panel = nil;
 }
 
@@ -590,9 +619,14 @@ static UIPanGestureRecognizer *SSBallPan;
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
         BOOL success = [handler performRequests:job error:nil];
         NSMutableArray *lines = [NSMutableArray array], *codes = [NSMutableArray array];
+        NSMutableArray<NSValue *> *boxes = [NSMutableArray array];
         for (VNRecognizedTextObservation *item in ocr.results) {
             NSString *s = [item topCandidates:1].firstObject.string;
-            if (s.length) [lines addObject:s];
+            if (!s.length) continue;
+            [lines addObject:s];
+            CGRect b = item.boundingBox;
+            b.origin.y = 1.0 - CGRectGetMaxY(b);
+            [boxes addObject:[NSValue valueWithCGRect:b]];
         }
         for (VNBarcodeObservation *item in qr.results) {
             NSString *s = item.payloadStringValue;
@@ -631,13 +665,16 @@ static UIPanGestureRecognizer *SSBallPan;
             }
             SS17Panel *panel = [[SS17Panel alloc] initWithFrame:window.bounds];
             edge.ball.hidden = YES;
-            // Reuse only the rendering that passed the full-window checks above.
-            panel.visiblePage = pictures.firstObject ?: (target == window ? image : nil);
             edge.panel = panel;
             [window addSubview:panel];
             edge.imageScanActive = NO;
-            [edge.panel display:success ? text : nil codes:codes];
-            if (pictures.count) [panel offerPictures:pictures texts:captions];
+            // Only full-window scans have a matching, exportable background.
+            if (target == window) {
+                [panel presentScan:image text:success ? text : nil codes:codes boxes:success ? boxes : @[]
+                          pictures:pictures captions:captions];
+            } else {
+                [panel display:success ? text : nil codes:codes];
+            }
             ClockStage("panel-attached");
         });
     }});
@@ -656,6 +693,8 @@ static void SSAttachWindow(UIWindow *w) {
 
     [NSNotificationCenter.defaultCenter addObserver:edge selector:@selector(buttonChanged:) name:@"SS17RefreshButton" object:nil];
     for (NSString *n in @[UIWindowDidResignKeyNotification, UIApplicationWillResignActiveNotification,
+                          UIWindowDidBecomeHiddenNotification, UIApplicationDidEnterBackgroundNotification,
+                          UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification,
                           UISceneWillDeactivateNotification, UIApplicationProtectedDataWillBecomeUnavailable,
                           UIScreenCapturedDidChangeNotification])
         [NSNotificationCenter.defaultCenter addObserver:edge selector:@selector(deactivate:) name:n object:nil];

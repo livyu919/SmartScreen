@@ -88,7 +88,11 @@
         "Foundation",
         "UIKit",
         "Preferences",
-        "Security"
+        "Security",
+        "PhotosUI",
+        "CoreGraphics",
+        "QuartzCore",
+        "ImageIO"
       ],
       "extensionSupport": [
         {
@@ -161,7 +165,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "0.4.9",
+    "version": "0.5.1",
     "description": "点击悬浮球，在本机识别中英文并选词复制。",
     "icon": "https://owngoal-dev.github.io/Apelin/icons/wiki.qaq.apelin.dev.tweak.png",
     "author": "Apelin User",

@@ -1,5 +1,6 @@
 #import "Panel.h"
 #import <notify.h>
+#import "SSBallStyle.h"
 
 static NSDictionary *global;
 static void Reload(void) {
@@ -11,10 +12,23 @@ static void Reload(void) {
     NSString *ids = read(@"blocked");
     NSCharacterSet *separator = [NSCharacterSet characterSetWithCharactersInString:@",，;； \t\n\r"];
     BOOL blocked = [ids isKindOfClass:NSString.class] && [[ids.lowercaseString componentsSeparatedByCharactersInSet:separator] containsObject:NSBundle.mainBundle.bundleIdentifier.lowercaseString];
-    global = @{@"disabled":@(blocked || ![read(@"enabled") ?: @YES boolValue]),
+    BOOL disabled = blocked || ![read(@"enabled") ?: @YES boolValue];
+    BOOL floating = [read(@"floating") ?: @YES boolValue];
+    BOOL translucent = CFPreferencesGetAppBooleanValue(CFSTR("ballTransparent"),domain,NULL);
+    NSMutableDictionary *settings = [@{@"disabled":@(disabled),
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
                @"translationButtons":read(@"translationButtons") ?: @YES,
-               @"floating":read(@"floating") ?: @YES};
+               @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
+               @"autoSearch":@([read(@"autoSearch") ?: @NO boolValue]),
+               @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
+               @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];
+    if (floating && !disabled && ![SSLocal()[@"excluded"] boolValue]) {
+        id style = read(@"ballStyle");
+        UIImage *photo = (!style || [style isEqual:@"image"]) ? SSBallPhoto(read(@"ballImage")) : nil;
+        settings[@"ballStyle"] = SSBallChoice(style,photo);
+        if (photo) settings[@"ballImage"] = photo;
+    }
+    global = settings.copy;
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:@"SS17RefreshButton" object:nil];
     });

@@ -8,10 +8,18 @@
 }
 - (void)stopTranslation {
     _translationJob = nil;
+    if (!_sheetView) return;
     [_sheetView removeFromSuperview]; _sheetView = nil;
+    _stack.hidden = NO;
+    [self setSheetExpanded:_translationWasExpanded animated:self.superview != nil];
 }
 - (UIStackView *)translationPage:(NSString *)title {
-    [self stopTranslation];
+    _translationJob = nil;
+    if (!_sheetView) {
+        _translationWasExpanded = _expanded;
+        [self setSheetExpanded:NO animated:YES];
+    }
+    [_sheetView removeFromSuperview]; _stack.hidden = YES;
     if (_fullTask) {
         [_fullTask cancel]; _fullTask = nil;
         UIStackView *header = (UIStackView *)_stack.arrangedSubviews.firstObject;
@@ -20,11 +28,12 @@
     UIView *page = [UIView new]; _sheetView = page;
     page.backgroundColor = UIColor.systemBackgroundColor;
     page.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:page];
+    [_surface addSubview:page];
     __weak typeof(self) weak=self;
     UILabel *heading=Label(title); heading.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     UIStackView *bar = Row(@[heading,Button(@"返回", ^{ [weak stopTranslation]; })]);
     bar.translatesAutoresizingMaskIntoConstraints = NO; [page addSubview:bar];
+    [self enableSheetPan:bar];
     UIScrollView *scroll = [UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [page addSubview:scroll];
@@ -32,13 +41,13 @@
     list.translatesAutoresizingMaskIntoConstraints = NO; [scroll addSubview:list];
     UILayoutGuide *g = scroll.contentLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [page.topAnchor constraintEqualToAnchor:self.topAnchor],[page.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-        [page.leftAnchor constraintEqualToAnchor:self.leftAnchor],[page.rightAnchor constraintEqualToAnchor:self.rightAnchor],
+        [page.topAnchor constraintEqualToAnchor:_handle.bottomAnchor],[page.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor],
+        [page.leftAnchor constraintEqualToAnchor:_surface.leftAnchor],[page.rightAnchor constraintEqualToAnchor:_surface.rightAnchor],
         [bar.topAnchor constraintEqualToAnchor:page.safeAreaLayoutGuide.topAnchor constant:8],
         [bar.leftAnchor constraintEqualToAnchor:page.leftAnchor constant:20],
         [bar.rightAnchor constraintEqualToAnchor:page.rightAnchor constant:-20],
         [scroll.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:8],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
         [scroll.leftAnchor constraintEqualToAnchor:page.leftAnchor constant:20],[scroll.rightAnchor constraintEqualToAnchor:page.rightAnchor constant:-20],
         [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
         [list.topAnchor constraintEqualToAnchor:g.topAnchor],[list.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-16],
