@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>entry</key><dict>
+<key>bundle</key><string>SmartScreenPrefs</string>
+<key>detail</key><string>SS17RootController</string>
+<key>cell</key><string>PSLinkCell</string>
+<key>isController</key><true/>
+<key>label</key><string>智慧识屏</string>
+</dict></dict></plist>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>title</key><string>智慧识屏</string><key>items</key><array>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>全局设置</string></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>启用智慧识屏</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>enabled</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>悬浮识屏按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>floating</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>触感反馈</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>haptic</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>显示翻译按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>translationButtons</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>应用黑名单</string><key>footerText</key><string>黑名单优先于应用内设置。也可以手动填写 Bundle ID，多个用逗号分隔。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>选择应用</string><key>action</key><string>chooseBlockedApps:</string></dict>
+<dict><key>cell</key><string>PSEditTextCell</string><key>placeholder</key><string>com.example.app</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>blocked</string><key>default</key><string></string></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>翻译 API 凭据</string><key>footerText</key><string>仅管理本机钥匙串中的凭据。识屏翻译使用本机服务，不发送选文。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>百度翻译 · App ID 与密钥</string><key>action</key><string>editBaidu:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>有道智云 · 应用 ID 与密钥</string><key>action</key><string>editYoudao:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>DeepL · API Key</string><key>action</key><string>editDeepL:</string></dict>
+</array></dict></plist>

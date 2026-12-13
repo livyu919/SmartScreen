@@ -1,0 +1,758 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 OwnGoal Studio
+#import "Panel.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
+#import <Vision/Vision.h>
+#import <WebKit/WebKit.h>
+#import <os/log.h>
+#import <substrate.h>
+#import <objc/runtime.h>
+
+static os_log_t TweakLog(void) {
+    static os_log_t log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ log = os_log_create(APELIN_PACKAGE_ID, "tweak"); });
+    return log;
+}
+
+static void ClockStage(const char *stage) {
+#if DEBUG
+    if ([NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.mobiletimer"])
+        os_log(TweakLog(), "SmartScreen %{public}s stage=%{public}s", APELIN_BUILD_ID, stage);
+#endif
+}
+
+static BOOL SSQQ;
+static BOOL SSQQViewer(UIWindow *w) {
+    if (!SSQQ || !w.isKeyWindow || !w.rootViewController || w.windowLevel >= UIWindowLevelAlert) return NO;
+    CGRect scene = w.windowScene.coordinateSpace.bounds;
+    if (w.bounds.size.width < scene.size.width*.95 || w.bounds.size.height < scene.size.height*.95) return NO;
+    UIViewController *vc = w.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    if ([vc isKindOfClass:UIAlertController.class]) return NO;
+    UIView *hit = [w hitTest:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMidY(w.bounds)) withEvent:nil];
+    for (UIResponder *p = hit; p; p = p.nextResponder) {
+        NSString *name = NSStringFromClass(p.class).lowercaseString;
+        if ([p isKindOfClass:UITableView.class] || [name containsString:@"messagecell"] || [name containsString:@"aiochat"] || [name containsString:@"webview"]) return NO;
+        BOOL photo = [name containsString:@"photo"] || [name containsString:@"image"] || [name containsString:@"pic"] || [name containsString:@"richmedia"];
+        if (photo && ([name containsString:@"browser"] || [name containsString:@"viewer"] || [name containsString:@"preview"] || [name containsString:@"fullscreen"] || [name containsString:@"gallery"] || [name containsString:@"bigpic"])) {
+            UIView *host = [p isKindOfClass:UIViewController.class] ? [(UIViewController *)p viewIfLoaded] : ([p isKindOfClass:UIView.class] ? (UIView *)p : nil);
+            if (host.bounds.size.width >= scene.size.width*.9 && host.bounds.size.height >= scene.size.height*.8) return YES;
+        }
+        if ([p isKindOfClass:UIScrollView.class]) {
+            UIScrollView *scroll = (UIScrollView *)p;
+            if (scroll.maximumZoomScale > scroll.minimumZoomScale && scroll.bounds.size.height >= scene.size.height*.8 && scroll.bounds.size.width >= scene.size.width*.9) return YES;
+        }
+        if (p == w) break;
+    }
+    return NO;
+}
+
+static BOOL SSHostWindow(UIWindow *w) {
+    return w.isKeyWindow && (w.windowLevel == UIWindowLevelNormal || (w.windowLevel > UIWindowLevelNormal && SSQQViewer(w)));
+}
+
+static BOOL Active(UIWindow *w) {
+    UIApplication *app = UIApplication.sharedApplication;
+    return !w.hidden && w.alpha == 1 && SSHostWindow(w) &&
+        w.rootViewController && w.windowScene && w.windowScene.activationState == UISceneActivationStateForegroundActive &&
+        app.applicationState == UIApplicationStateActive && app.protectedDataAvailable && !w.windowScene.screen.isCaptured;
+}
+
+static BOOL SSPortraitWindow(UIWindow *window) {
+    CGSize size = window.bounds.size;
+    return UIInterfaceOrientationIsPortrait(window.windowScene.interfaceOrientation) && size.height >= size.width;
+}
+
+static BOOL UnsafeName(id obj) {
+    if (!obj) return NO;
+    NSString *name = NSStringFromClass([obj class]).lowercaseString;
+    for (NSString *word in @[@"secure", @"password", @"passcode", @"payment", @"login", @"protected", @"webview", @"wkcontent", @"remoteview", @"avplayer", @"samplebuffer", @"metalLayer".lowercaseString])
+        if ([name containsString:word]) return YES;
+    return NO;
+}
+
+// Reject opaque rendering surfaces instead of trying to reconstruct their pixels.
+static NSString *SurfaceReason(id obj) {
+    NSString *name = NSStringFromClass([obj class]).lowercaseString;
+    if ([name containsString:@"webview"] || [name containsString:@"wkcontent"]) return @"页面含内嵌网页，暂不支持识屏";
+    if ([name containsString:@"avplayer"] || [name containsString:@"samplebuffer"] || [name containsString:@"metallayer"]) return @"页面含视频或图形渲染层，暂不支持识屏";
+    if ([name containsString:@"remoteview"]) return @"页面含外部视图，暂不支持识屏";
+    return @"页面受保护，已停止识屏";
+}
+
+static BOOL SSSeparateSurface(id obj, BOOL isolated) {
+    if (!isolated) return NO;
+    NSString *s = NSStringFromClass([obj class]).lowercaseString;
+    for (NSString *key in @[@"secure",@"password",@"passcode",@"payment",@"login",@"protected",@"remoteview"])
+        if ([s containsString:key]) return NO;
+    return YES;
+}
+static NSString *LayerBlock(CALayer *layer, int *budget, int depth, BOOL isolated) {
+    if (layer.hidden || layer.opacity == 0) return nil;
+    if (--*budget < 0 || depth > 100) return @"页面层级过多，无法完成安全检查";
+    if (UnsafeName(layer) && !SSSeparateSurface(layer,isolated)) return SurfaceReason(layer);
+    id v = layer.delegate;
+    if ([v isKindOfClass:UIView.class]) {
+        if (UnsafeName(v) && !SSSeparateSurface(v,isolated)) return SurfaceReason(v);
+        if ([v respondsToSelector:@selector(isSecureTextEntry)] && [(id<UITextInputTraits>)v isSecureTextEntry]) return @"页面含安全输入框，已停止识屏";
+        if ([v respondsToSelector:@selector(textContentType)]) {
+            NSString *type = [(id<UITextInputTraits>)v textContentType];
+            if (type && [@[UITextContentTypePassword, UITextContentTypeNewPassword, UITextContentTypeOneTimeCode,
+                           UITextContentTypeCreditCardNumber] containsObject:type]) return @"页面含敏感输入框，已停止识屏";
+        }
+        // WKContentView also takes focus while browsing. Only defer inside the selected web view.
+        if ([v isFirstResponder] && !(isolated && [v isKindOfClass:NSClassFromString(@"WKContentView")]) && ([v conformsToProtocol:@protocol(UIKeyInput)] || [v respondsToSelector:@selector(insertText:)] || [v inputView])) return @"请先结束文字输入再识屏";
+    }
+    for (CALayer *child in layer.sublayers) {
+        NSString *reason = LayerBlock(child, budget, depth+1, isolated);
+        if (reason) return reason;
+    }
+    return nil;
+}
+
+// Only treat plain, non-drawing containers as empty. Unknown surfaces block.
+static BOOL EmptyContainer(CALayer *layer, int depth, int *budget) {
+    if (depth > 24 || --*budget < 0 || layer.animationKeys.count) return NO;
+    if (layer.hidden || layer.opacity == 0) return YES;
+    Class expected = depth == 0 ? UIWindow.layerClass : UIView.layerClass;
+    if (layer.class != expected || layer.contents || layer.borderWidth || layer.shadowOpacity ||
+        (layer.backgroundColor && CGColorGetAlpha(layer.backgroundColor) > 0) ||
+        layer.filters.count || layer.backgroundFilters.count || layer.compositingFilter) return NO;
+    id view = layer.delegate;
+    if (view && (![view isKindOfClass:UIView.class] || UnsafeName(view) || [view isFirstResponder] ||
+                 [view isKindOfClass:UIControl.class] || [view isKindOfClass:UIVisualEffectView.class] ||
+                 [view methodForSelector:@selector(drawRect:)] != [UIView instanceMethodForSelector:@selector(drawRect:)])) return NO;
+    for (CALayer *child in layer.sublayers)
+        if (!EmptyContainer(child, depth+1, budget)) return NO;
+    return YES;
+}
+
+static BOOL HasOverlay(UIWindow *w) {
+    for (UIWindow *other in w.windowScene.windows) {
+        if (other == w || other.windowLevel < w.windowLevel || other.hidden || other.alpha <= 0) continue;
+        if (other.layer.animationKeys.count) return YES;
+        CGRect rect = [w convertRect:other.bounds fromWindow:other];
+        if (other.clipsToBounds && !CGRectIntersectsRect(rect, w.bounds)) continue;
+        int budget = 128;
+        if (other.rootViewController.presentedViewController || UnsafeName(other.rootViewController) ||
+            !EmptyContainer(other.layer, 0, &budget)) return YES;
+    }
+    return NO;
+}
+
+// Keyboard notifications may arrive before the new key window has an edge.
+static char SSKeyboardKey, SSBallOwnerKey;
+// Stable keyboard states, or a unique ticket during a pending transition.
+static NSString *const SSDockedKeyboard = @"SS17.docked";
+static NSString *const SSFloatingKeyboard = @"SS17.floating";
+static BOOL SSKeyboardOverlaps(UIWindow *w) {
+    return w.keyboardLayoutGuide.layoutFrame.size.height > w.safeAreaInsets.bottom + 1;
+}
+
+#import "VisibleText.h"
+static NSString *PageBlock(UIWindow *w, BOOL isolated) {
+    NSDictionary *options = SSOptions();
+    if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
+    if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || ![options[@"floating"] boolValue]) return @"当前应用已停用识屏";
+    if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) return @"请先收起键盘";
+    if (HasOverlay(w)) return @"有其他窗口，请收起键盘或浮层后重试";
+    for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
+        if (UnsafeName(vc) && !SSSeparateSurface(vc,isolated)) return SurfaceReason(vc);
+        if ([vc isKindOfClass:UIAlertController.class]) return @"请关闭弹窗后重试";
+    }
+    int budget = 6000;
+    return LayerBlock(w.layer, &budget, 0, isolated);
+}
+static BOOL SSValidTarget(UIWindow *w, UIView *target) {
+    if (PageBlock(w,target != w)) return NO;
+    if (target == w) return YES;
+    int budget = 6000;
+    return target && target.window == w && SSFront(target,w) && !LayerBlock(target.layer,&budget,0,NO);
+}
+
+static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableArray<NSValue *> *out, int *budget, int depth) {
+    if (--*budget < 0 || depth > 100 || out.count >= 12 || view.hidden || view.alpha < .05) return;
+    if ([view isKindOfClass:UIButton.class] || [view isKindOfClass:UITableView.class]) return;
+    CGRect box = [view convertRect:view.bounds toView:target];
+    if (view.clipsToBounds) clip = CGRectIntersection(clip,box);
+    if (CGRectIsEmpty(clip)) return;
+    for (UIView *child in view.subviews.reverseObjectEnumerator) SSPictureRects(child,target,clip,out,budget,depth+1);
+    if (out.count >= 12 || CGRectIsEmpty(box)) return;
+    CGRect bounds = target.bounds;
+    CGPoint center = CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
+    if (!CGRectContainsPoint(CGRectIntersection(box,clip),center)) return;
+    CGSize s = CGSizeZero;
+    BOOL fit = view.contentMode == UIViewContentModeScaleAspectFit;
+    UIImageView *native = [view isKindOfClass:UIImageView.class] ? (UIImageView *)view : nil;
+    UIImage *photo = native.image;
+    if (native.isAnimating || photo.isSymbolImage || photo.images.count) return;
+    if (photo) {
+        s = photo.size;
+    } else {
+        // Custom photo viewers may display a static bitmap directly on a view.
+        // Use only layout hints; the crop still comes from the visible rendering.
+        CGRect screen = target.bounds;
+        CGRect shown = CGRectIntersection(box,clip);
+        if (shown.size.width*shown.size.height < screen.size.width*screen.size.height*.14 ||
+            view.layer.animationKeys.count || [view isKindOfClass:UILabel.class] ||
+            [view isKindOfClass:UIScrollView.class] || [view isKindOfClass:UIControl.class]) return;
+        BOOL imageTrait = (view.accessibilityTraits & UIAccessibilityTraitImage) != 0;
+        if (!imageTrait && !(view.layer.contents && !view.subviews.count)) return;
+    }
+    if (fit && s.width > 0 && s.height > 0) {
+        CGFloat k = MIN(box.size.width/s.width,box.size.height/s.height);
+        box = CGRectInset(box,MAX(0,(box.size.width-k*s.width)/2),MAX(0,(box.size.height-k*s.height)/2));
+    }
+    CGRect r = CGRectIntersection(box,clip);
+    if (!CGRectContainsPoint(r,center) || (r.size.width < bounds.size.width*.85 && r.size.height < bounds.size.height*.85)) return;
+    if (fabs(CGRectGetMidX(r)-center.x) > bounds.size.width*.12 || fabs(CGRectGetMidY(r)-center.y) > bounds.size.height*.12) return;
+    // Require an actual foreground viewer, not just a large inline image.
+    UIView *hit = [target hitTest:center withEvent:nil];
+    BOOL viewer = SSQQ && [target isKindOfClass:UIWindow.class] && SSQQViewer((UIWindow *)target) &&
+        ([hit isDescendantOfView:view] || [view isDescendantOfView:hit] || [hit isDescendantOfView:view.superview]);
+    for (UIResponder *p = view; p && p != target; p = p.nextResponder) {
+        UIView *host = [p isKindOfClass:UIViewController.class] ? [(UIViewController *)p viewIfLoaded] : ([p isKindOfClass:UIView.class] ? (UIView *)p : nil);
+        if (!host || host.window != target.window) continue;
+        NSString *name = NSStringFromClass(p.class).lowercaseString;
+        if ([name containsString:@"wallpaper"] || [name containsString:@"background"] || [name containsString:@"messagecell"] || [name containsString:@"commentcell"]) return;
+        CGRect frame = CGRectIntersection(bounds,[host convertRect:host.bounds toView:target]);
+        BOOL full = frame.size.width >= bounds.size.width*.9 && frame.size.height >= bounds.size.height*.8;
+        if ([host isKindOfClass:UICollectionViewCell.class] && !full) return;
+        if (!full || ![hit isDescendantOfView:host]) continue;
+        if ([host isKindOfClass:UIScrollView.class]) {
+            UIScrollView *scroll = (UIScrollView *)host;
+            if (scroll.maximumZoomScale > scroll.minimumZoomScale && scroll.pinchGestureRecognizer.enabled) viewer = YES;
+        }
+        BOOL media = [name containsString:@"photo"] || [name containsString:@"image"] || [name containsString:@"picture"] || [name containsString:@"media"];
+        if (media && ([name containsString:@"viewer"] || [name containsString:@"browser"] || [name containsString:@"preview"] || [name containsString:@"fullscreen"])) viewer = YES;
+    }
+    if (!viewer) return;
+    CGFloat area = r.size.width*r.size.height;
+    NSUInteger position = 0;
+    for (NSValue *item in out) {
+        CGRect other = item.CGRectValue;
+        CGFloat otherArea = other.size.width*other.size.height;
+        CGRect overlap = CGRectIntersection(other,r);
+        if (!CGRectIsEmpty(overlap) && overlap.size.width*overlap.size.height >= .95*MAX(area,otherArea)) return;
+        if (otherArea >= area) position++;
+    }
+    [out insertObject:[NSValue valueWithCGRect:r] atIndex:position];
+}
+
+@interface SS17Edge : NSObject
+@property(nonatomic,weak) UIWindow *view;
+@property(nonatomic) NSUInteger keyboardGeneration;
+- (void)refreshButton;
+@property(nonatomic,strong) UIButton *ball;
+@property(nonatomic,weak) UILabel *hint;
+@property(nonatomic,strong) NSLayoutConstraint *dockX, *dockY;
+- (void)scanWindow;
+@property(nonatomic,weak) SS17Panel *panel;
+@property(nonatomic,strong) NSArray<VNRequest *> *requests;
+@property(nonatomic) BOOL imageScanActive;
+@end
+
+@implementation SS17Edge
+- (void)buttonChanged:(__unused NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self refreshButton]; });
+}
+- (void)hint:(NSString *)message {
+    [_hint removeFromSuperview];
+    UIWindow *w = self.view;
+    if (!Active(w) || _panel.superview || !message) return;
+    UILabel *label = [UILabel new];
+    label.text = [NSString stringWithFormat:@"  %@  ", message];
+    label.textColor = UIColor.whiteColor;
+    label.backgroundColor = [UIColor colorWithWhite:0 alpha:.8];
+    label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.layer.cornerRadius = 8;
+    label.clipsToBounds = YES;
+    CGRect r = w.safeAreaLayoutGuide.layoutFrame;
+    CGFloat width = MIN(MAX(0,r.size.width-24),label.intrinsicContentSize.width+12);
+    label.frame = CGRectMake(CGRectGetMidX(r)-width/2,CGRectGetMinY(r)+16,width,36);
+    [w addSubview:label];
+    _hint = label;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(), ^{ [label removeFromSuperview]; });
+}
+static __weak SS17Edge *SSBallHost;
+static UIButton *SSSharedBall;
+static UIPanGestureRecognizer *SSBallPan;
+- (void)cancelScan {
+    ++_keyboardGeneration;
+    _imageScanActive = NO;
+    NSArray<VNRequest *> *requests = _requests;
+    _requests = nil;
+    for (VNRequest *r in requests) [r cancel];
+    [_hint removeFromSuperview];
+}
+- (void)detachBall {
+    [self cancelScan];
+    if (!_ball) return;
+    _ball.hidden = YES;
+    [_ball.layer removeAllAnimations];
+    [_ball removeFromSuperview];
+    [_ball removeTarget:self action:@selector(scanTap) forControlEvents:UIControlEventTouchUpInside];
+    if (SSBallPan) [_ball removeGestureRecognizer:SSBallPan];
+    _ball = nil;
+    if (SSBallHost == self) SSBallHost = nil;
+#if DEBUG
+    os_log(TweakLog(), "SmartScreen %{public}s ball detached", APELIN_BUILD_ID);
+#endif
+}
++ (void)trackKeyboard:(NSNotification *)note {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self trackKeyboard:note]; });
+        return;
+    }
+    UIScreen *screen = [note.object isKindOfClass:UIScreen.class] ? note.object : nil;
+    UIView *input = [note.object isKindOfClass:UIView.class] ? note.object : nil;
+    BOOL background = [note.name isEqual:UISceneDidEnterBackgroundNotification];
+    BOOL hide = [note.name isEqual:UIKeyboardWillHideNotification] || [note.name isEqual:UIKeyboardDidHideNotification];
+    BOOL willChange = [note.name isEqual:UIKeyboardWillHideNotification] || [note.name isEqual:UIKeyboardWillChangeFrameNotification];
+    BOOL show = [note.name isEqual:UIKeyboardWillShowNotification] || [note.name isEqual:UIKeyboardDidShowNotification];
+    NSValue *frame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
+    if (!background && !input && !hide && !show && !frame) return;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (background) {
+            if (note.object == ws) objc_setAssociatedObject(ws,&SSKeyboardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            continue;
+        }
+        if ((screen && screen != ws.screen) || (input && input.window.windowScene != ws)) continue;
+        if (scene.activationState == UISceneActivationStateBackground) continue;
+        id current = objc_getAssociatedObject(ws,&SSKeyboardKey);
+        if (input && (current == SSDockedKeyboard || current == SSFloatingKeyboard)) continue;
+        BOOL visible = show, docked = YES;
+        if (!input && !hide && frame) {
+            CGRect rect = [ws.coordinateSpace convertRect:frame.CGRectValue fromCoordinateSpace:ws.screen.coordinateSpace];
+            CGRect bounds = ws.coordinateSpace.bounds;
+            CGRect covered = CGRectIntersection(bounds,rect);
+            docked = !CGRectIsEmpty(covered) && CGRectGetMaxY(covered) >= CGRectGetMaxY(bounds)-1;
+            CGFloat inset = docked ? ws.keyWindow.safeAreaInsets.bottom : 0;
+            visible = !CGRectIsEmpty(covered) && CGRectGetHeight(covered) > inset+1;
+        }
+        if (!input && !visible && !current && !SSKeyboardOverlaps(ws.keyWindow)) continue;
+        NSObject *ticket = visible ? (docked ? SSDockedKeyboard : SSFloatingKeyboard) : [NSObject new];
+        objc_setAssociatedObject(ws,&SSKeyboardKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSHashTable *owners = objc_getAssociatedObject(ws,&SSBallOwnerKey);
+        for (SS17Edge *edge in owners.allObjects) [edge detachBall];
+        if (visible) continue;
+        // A later show invalidates this ticket. DidHide supersedes the animation fallback.
+        NSTimeInterval delay = input ? 0.28 : 0.04;
+        if (willChange) delay += MIN(1.0,MAX(0.0,[note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]));
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{
+            if (objc_getAssociatedObject(ws,&SSKeyboardKey) != ticket) return;
+            objc_setAssociatedObject(ws,&SSKeyboardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // The first edge may have attached while this ticket was pending.
+            NSHashTable *current = objc_getAssociatedObject(ws,&SSBallOwnerKey);
+            for (SS17Edge *edge in current.allObjects)
+                if (edge.view && edge.view == ws.keyWindow) [edge refreshButton];
+        });
+    }
+}
++ (void)initialize {
+    if (self != SS17Edge.class) return;
+    for (NSString *name in @[UITextFieldTextDidBeginEditingNotification, UITextViewTextDidBeginEditingNotification,
+                             UIKeyboardWillShowNotification, UIKeyboardDidShowNotification, UIKeyboardWillChangeFrameNotification,
+                             UIKeyboardDidChangeFrameNotification, UIKeyboardWillHideNotification, UIKeyboardDidHideNotification,
+                             UISceneDidEnterBackgroundNotification])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackKeyboard:) name:name object:nil];
+}
+- (void)refreshButton {
+    UIWindow *w = self.view;
+    UIWindowScene *scene = w.windowScene;
+    if (!SSPortraitWindow(w) || !Active(w)) { [self detachBall]; return; }
+    NSString *name = NSStringFromClass(w.class).lowercaseString;
+    if (!scene || scene.keyWindow != w || [name containsString:@"keyboard"] || [name containsString:@"texteffects"] || [name containsString:@"inputwindow"]) {
+        [self detachBall];
+        return;
+    }
+    NSHashTable *owners = objc_getAssociatedObject(scene,&SSBallOwnerKey);
+    if (!owners) {
+        owners = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(scene,&SSBallOwnerKey,owners,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (SS17Edge *other in owners.allObjects) {
+        if (other != self && other.ball) [other detachBall];
+    }
+    [owners addObject:self];
+    NSDictionary *p = SSOptions();
+    if ([p[@"disabled"] boolValue] || [p[@"excluded"] boolValue] || ![p[@"floating"] boolValue]) {
+        [self detachBall];
+        if ([p[@"disabled"] boolValue]) { [_panel removeFromSuperview]; _panel = nil; }
+        return;
+    }
+    if (!Active(w) || objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) {
+        [self detachBall];
+        return;
+    }
+    if (_imageScanActive || _panel.superview || SSPhotoExportActive(scene)) {
+        _ball.hidden = YES;
+        return;
+    }
+    if (!_ball) {
+        [SSBallHost detachBall];
+        if (!SSSharedBall) {
+            SSSharedBall = [UIButton buttonWithType:UIButtonTypeCustom];
+            [NSLayoutConstraint activateConstraints:@[[SSSharedBall.widthAnchor constraintEqualToConstant:46], [SSSharedBall.heightAnchor constraintEqualToConstant:46]]];
+        }
+        SSBallHost = self;
+        _ball = SSSharedBall;
+        _ball.hidden = YES;
+#if DEBUG
+        os_log(TweakLog(), "SmartScreen %{public}s ball attaching", APELIN_BUILD_ID);
+#endif
+        _ball.translatesAutoresizingMaskIntoConstraints = NO;
+        _ball.backgroundColor = [UIColor.systemIndigoColor colorWithAlphaComponent:.9];
+        _ball.tintColor = UIColor.whiteColor;
+        _ball.layer.cornerRadius = 23;
+        _ball.layer.shadowOpacity = .22;
+        _ball.layer.shadowOffset = CGSizeMake(0,2);
+        _ball.layer.shadowRadius = 5;
+        _ball.accessibilityLabel = @"智慧识屏";
+        [_ball setImage:[UIImage systemImageNamed:@"text.viewfinder"] forState:UIControlStateNormal];
+        [_ball addTarget:self action:@selector(scanTap) forControlEvents:UIControlEventTouchUpInside];
+        if (SSBallPan.view) [SSBallPan.view removeGestureRecognizer:SSBallPan];
+        SSBallPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveBall:)];
+        [_ball addGestureRecognizer:SSBallPan];
+    }
+    if (_ball.superview != w) {
+        BOOL right = !_dockX || _dockX.constant < 0;
+        CGFloat offset = _dockY.constant;
+        [w addSubview:_ball];
+        UILayoutGuide *safe = w.safeAreaLayoutGuide;
+        _dockX = [_ball.centerXAnchor constraintEqualToAnchor:safe.leadingAnchor constant:31];
+        _dockY = [_ball.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
+        _dockX.priority = _dockY.priority = 750;
+        _dockY.constant = offset;
+        [NSLayoutConstraint activateConstraints:@[_dockX, _dockY,
+            [_ball.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:6], [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-6]]];
+        [self dockRight:right];
+    }
+    if (objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) { [self detachBall]; return; }
+    _ball.hidden = NO;
+    [w bringSubviewToFront:_ball];
+}
+- (void)dockRight:(BOOL)right {
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    _dockX.active = NO;
+    _dockX = [_ball.centerXAnchor constraintEqualToAnchor:right ? safe.rightAnchor : safe.leftAnchor constant:right ? -31 : 31];
+    _dockX.active = YES;
+}
+- (void)moveBall:(UIPanGestureRecognizer *)pan {
+    CGRect r = self.view.safeAreaLayoutGuide.layoutFrame;
+    CGPoint pt = [pan locationInView:self.view];
+    if (pan.state == UIGestureRecognizerStateBegan) [self dockRight:NO];
+    _dockX.constant = MAX(31,MIN(r.size.width-31,pt.x-r.origin.x));
+    CGFloat limit = MAX(0,r.size.height/2-31);
+    _dockY.constant = MAX(-limit,MIN(limit,pt.y-CGRectGetMidY(r)));
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled)
+        [self dockRight:pt.x >= CGRectGetMidX(r)];
+}
+- (BOOL)ownsVisibleBall {
+    UIWindow *w = self.view;
+    return _ball && SSBallHost == self && !_ball.hidden && _ball.superview == w &&
+        !_panel.superview && SSPortraitWindow(w) && Active(w) && w.windowScene.keyWindow == w;
+}
+- (void)resumeKeyboardScan:(NSUInteger)generation attempts:(NSUInteger)attempts {
+    UIWindow *w = self.view;
+    if (_keyboardGeneration != generation || _requests || ![self ownsVisibleBall]) return;
+    if (attempts && (SSKeyboardOverlaps(w) || HasOverlay(w))) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self resumeKeyboardScan:generation attempts:attempts-1];
+        });
+        return;
+    }
+    [self scanWindow];
+}
+- (void)scanTap {
+    if (![self ownsVisibleBall] || ![SSOptions()[@"floating"] boolValue]) return;
+    if (_requests) { [self hint:@"正在识别，请稍候"]; return; }
+    [_hint removeFromSuperview];
+    UIWindow *w = self.view;
+    NSUInteger generation = ++_keyboardGeneration;
+    if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey)) { [self refreshButton]; return; }
+    [self resumeKeyboardScan:generation attempts:15];
+}
+- (void)attach:(UIWindow *)window {
+    self.view = window;
+    [self refreshButton];
+}
+- (void)deactivate:(NSNotification *)note {
+    if (([note.name isEqual:UIWindowDidResignKeyNotification] || [note.name isEqual:UIWindowDidBecomeHiddenNotification]) && note.object != self.view) return;
+    if ([note.name isEqual:UISceneWillDeactivateNotification] && note.object != self.view.windowScene) return;
+    [self detachBall];
+    [_panel removeFromSuperview]; _panel = nil;
+}
+
+- (void)scanArticle:(WKWebView *)web {
+    NSURL *url = web.URL;
+    if (![@[@"http",@"https"] containsObject:url.scheme.lowercaseString]) { [self hint:@"仅支持普通 HTTP 或 HTTPS 网页"]; return; }
+    CGRect viewport = web.scrollView.bounds;
+    NSArray *job = [NSArray arrayWithObject:[VNRecognizeTextRequest new]];
+    _requests = job;
+    __weak typeof(self) weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        if (weak.requests == job) { weak.requests = nil; [weak hint:@"网页识别超时"]; }
+    });
+    WKContentWorld *world = [(Class)NSClassFromString(@"WKContentWorld") worldWithName:@"com.user.smartscreen.visible"];
+    CGRect clip = SSWebClip(web);
+    NSDictionary *args = @{@"cx":@(clip.origin.x),@"cy":@(clip.origin.y),@"cw":@(clip.size.width),@"ch":@(clip.size.height)};
+    [web callAsyncJavaScript:[@"return " stringByAppendingString:SSArticleScript()] arguments:args inFrame:nil inContentWorld:world completionHandler:^(id value, NSError *error) {
+        SS17Edge *edge = weak;
+        if (edge.requests != job) return;
+        edge.requests = nil;
+        [edge.hint removeFromSuperview];
+        UIWindow *w = edge.view;
+        NSString *blocked = PageBlock(w,YES);
+        if (blocked) { [edge hint:blocked]; return; }
+        if (web.window != w || SSMainWeb(w,edge.ball) != web || !CGRectEqualToRect(clip,SSWebClip(web)) || ![url isEqual:web.URL] || !CGRectEqualToRect(web.scrollView.bounds,viewport)) { [edge hint:@"页面已变化，请重试"]; return; }
+        if (error) { [edge hint:@"网页脚本执行失败，请刷新页面后重试"]; return; }
+        if ([value isKindOfClass:NSNumber.class]) { [edge hint:@"网页正文加载中，请稍后再点"]; return; }
+        if (![value isKindOfClass:NSString.class]) { [edge hint:@"网页处于输入状态或受保护"]; return; }
+        if (![value length]) { [edge hint:@"当前区域没有可提取的网页文字"]; return; }
+        edge.ball.hidden = YES;
+        SS17Panel *panel = [[SS17Panel alloc] initWithFrame:w.bounds];
+        [w addSubview:panel]; edge.panel = panel;
+        [panel display:value codes:@[]];
+    }];
+}
+
+- (void)scanWindow {
+    UIWindow *w = self.view;
+    NSString *blockReason = PageBlock(w,YES);
+    UIView *target = w;
+    if (!blockReason) {
+        int budget = 6000;
+        UIView *list = [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"] ? SSFind(w,w,YES,&budget,0) : nil;
+        budget = 6000;
+        WKWebView *web = list ? nil : SSMainWeb(w,_ball);
+        if (web) { [self scanArticle:web]; return; }
+        target = list ?: w;
+        budget = 6000;
+        blockReason = list ? LayerBlock(list.layer,&budget,0,NO) : PageBlock(w,NO);
+    }
+    if (blockReason) {
+        ClockStage("page-blocked");
+        [self hint:blockReason];
+        return;
+    }
+    CGRect bounds = target.bounds;
+    CGRect visible = CGRectIntersection(bounds,[target convertRect:w.bounds fromView:w]);
+    CGSize size = visible.size;
+    if (CGRectIsNull(visible) || MIN(size.width,size.height) < 80) return;
+    UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
+    fmt.scale = MIN(w.windowScene.screen.scale, 2600/MAX(size.width,size.height));
+    __block BOOL ok = NO;
+    // Include the visibility change in the frame used by OCR and every export.
+    NSUInteger generation = _keyboardGeneration;
+    _imageScanActive = YES;
+    [_ball.layer removeAllAnimations];
+    _ball.hidden = YES;
+    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(__unused UIGraphicsImageRendererContext *c) {
+        CGRect destination = CGRectOffset(bounds,-visible.origin.x,-visible.origin.y);
+        ok = [target drawViewHierarchyInRect:destination afterScreenUpdates:YES];
+    }];
+    if (generation != _keyboardGeneration) return;
+    if (!ok || !image.CGImage || !SSValidTarget(w,target)) {
+        _imageScanActive = NO;
+        [self refreshButton];
+        ClockStage("render-stopped"); [self hint:@"页面绘制未完成，请稍后重试"]; return;
+    }
+    NSMutableArray<NSValue *> *regions = [NSMutableArray array];
+    int imageBudget = 6000;
+    if (target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0);
+    if (imageBudget <= 0 || regions.count != 1) [regions removeAllObjects];
+    ClockStage("ocr-start");
+    if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
+    ocr.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    ocr.recognitionLanguages = @[@"zh-Hans", @"en-US"];
+    VNDetectBarcodesRequest *qr = [VNDetectBarcodesRequest new];
+    qr.symbologies = @[VNBarcodeSymbologyQR];
+    NSArray *job = regions.count ? @[ocr,qr] : @[ocr]; _requests = job;
+    __weak typeof(self) weak = self;
+    __weak NSArray *pending = job;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        SS17Edge *edge = weak;
+        NSArray *current = pending;
+        if (current && edge.requests == current) {
+            [edge cancelScan];
+            [edge refreshButton];
+            [edge hint:@"识别超时，请重新点击悬浮球"];
+        }
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
+        BOOL success = [handler performRequests:job error:nil];
+        NSMutableArray *lines = [NSMutableArray array], *codes = [NSMutableArray array];
+        for (VNRecognizedTextObservation *item in ocr.results) {
+            NSString *s = [item topCandidates:1].firstObject.string;
+            if (s.length) [lines addObject:s];
+        }
+        for (VNBarcodeObservation *item in qr.results) {
+            NSString *s = item.payloadStringValue;
+            if (s.length && ![codes containsObject:s]) [codes addObject:s];
+        }
+        NSString *text = [lines componentsJoinedByString:@"\n"];
+        NSMutableArray *pictures = [NSMutableArray array], *captions = [NSMutableArray array];
+        for (NSValue *region in regions) {
+            CGRect r = CGRectOffset(region.CGRectValue,-visible.origin.x,-visible.origin.y);
+            CGRect px = CGRectApplyAffineTransform(r,CGAffineTransformMakeScale(image.scale,image.scale));
+            CGImageRef crop = CGImageCreateWithImageInRect(image.CGImage,px);
+            if (!crop) continue;
+            [pictures addObject:[UIImage imageWithCGImage:crop scale:image.scale orientation:UIImageOrientationUp]];
+            CGImageRelease(crop);
+            NSMutableArray *inside = [NSMutableArray array];
+            for (VNRecognizedTextObservation *item in ocr.results) {
+                CGRect b = item.boundingBox;
+                CGPoint center = CGPointMake(CGRectGetMidX(b)*size.width,(1-CGRectGetMidY(b))*size.height);
+                if (!CGRectContainsPoint(r,center)) continue;
+                NSString *line = [item topCandidates:1].firstObject.string;
+                if (line.length) [inside addObject:line];
+            }
+            [captions addObject:[inside componentsJoinedByString:@"\n"]];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SS17Edge *edge = weak;
+            if (edge.requests != job) return;
+            edge.requests = nil;
+            UIWindow *window = (UIWindow *)edge.view;
+            [edge.hint removeFromSuperview];
+            if (!SSValidTarget(window,target) || !CGRectEqualToRect(bounds,target.bounds) || !CGRectEqualToRect(visible,CGRectIntersection(bounds,[target convertRect:window.bounds fromView:window]))) {
+                edge.imageScanActive = NO;
+                [edge refreshButton];
+                [edge hint:@"窗口状态已改变，请重新识屏"];
+                return;
+            }
+            SS17Panel *panel = [[SS17Panel alloc] initWithFrame:window.bounds];
+            edge.ball.hidden = YES;
+            // Reuse only the rendering that passed the full-window checks above.
+            panel.visiblePage = pictures.firstObject ?: (target == window ? image : nil);
+            edge.panel = panel;
+            [window addSubview:panel];
+            edge.imageScanActive = NO;
+            [edge.panel display:success ? text : nil codes:codes];
+            if (pictures.count) [panel offerPictures:pictures texts:captions];
+            ClockStage("panel-attached");
+        });
+    }});
+}
+@end
+
+static char edgeKey;
+static void (*OriginalKey)(UIWindow *, SEL);
+static void SSAttachWindow(UIWindow *w) {
+    if (!SSHostWindow(w)) return;
+    SS17Edge *edge = objc_getAssociatedObject(w,&edgeKey);
+    if (edge) { [edge attach:w]; return; }
+    edge = [SS17Edge new];
+    objc_setAssociatedObject(w,&edgeKey,edge,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [edge attach:w];
+
+    [NSNotificationCenter.defaultCenter addObserver:edge selector:@selector(buttonChanged:) name:@"SS17RefreshButton" object:nil];
+    for (NSString *n in @[UIWindowDidResignKeyNotification, UIApplicationWillResignActiveNotification,
+                          UISceneWillDeactivateNotification, UIApplicationProtectedDataWillBecomeUnavailable,
+                          UIScreenCapturedDidChangeNotification])
+        [NSNotificationCenter.defaultCenter addObserver:edge selector:@selector(deactivate:) name:n object:nil];
+}
+
+static void (*SSOriginalAdded)(UIWindow *, SEL, UIView *);
+static void SSQQAdded(UIWindow *w, SEL sel, UIView *child) {
+    SSOriginalAdded(w,sel,child);
+    SS17Edge *edge = objc_getAssociatedObject(w,&edgeKey);
+    if (!w.isKeyWindow || child == edge.ball || child == edge.panel || child == edge.hint || edge.requests) return;
+    __weak UIWindow *weakWindow = w;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        UIWindow *window = weakWindow;
+        if (!window.isKeyWindow) return;
+        SS17Edge *current = objc_getAssociatedObject(window,&edgeKey);
+        if (current.panel.superview || current.requests || current.hint.superview) return;
+        if (!current) SSAttachWindow(window);
+        else if (current.ball.hidden || window.subviews.lastObject != current.ball) [current refreshButton];
+    });
+}
+
+static char SSWindowLayoutStateKey;
+static void (*SSOriginalLayout)(UIWindow *, SEL);
+static void SSWindowLayout(UIWindow *w, SEL sel) {
+    SSOriginalLayout(w, sel);
+    SS17Edge *edge = objc_getAssociatedObject(w, &edgeKey);
+    if (!edge) return;
+    BOOL portrait = SSPortraitWindow(w);
+    BOOL covered = SSKeyboardOverlaps(w);
+    enum { Portrait = 1, Keyboard = 2 };
+    NSUInteger state = (portrait ? Portrait : 0) | (covered ? Keyboard : 0);
+    NSNumber *previous = objc_getAssociatedObject(w, &SSWindowLayoutStateKey);
+    if (previous && previous.unsignedIntegerValue == state) return;
+    objc_setAssociatedObject(w, &SSWindowLayoutStateKey, @(state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!portrait || covered) { [edge detachBall]; return; }
+    // The guide may settle after DidHide, or collapse without a hide notification.
+    // Never clear a floating keyboard or a pending show/hide transition here.
+    UIWindowScene *scene = w.windowScene;
+    if ((previous.unsignedIntegerValue & Keyboard) && scene.keyWindow == w &&
+        objc_getAssociatedObject(scene,&SSKeyboardKey) == SSDockedKeyboard) {
+        objc_setAssociatedObject(scene,&SSKeyboardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [edge refreshButton]; });
+}
+
+static void HookKey(UIWindow *w, SEL sel) {
+    OriginalKey(w,sel);
+    dispatch_async(dispatch_get_main_queue(), ^{ SSAttachWindow(w); });
+}
+
+static void CheckForegroundWindows(void) {
+    BOOL found = NO;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (scene.activationState != UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindow *w = ((UIWindowScene *)scene).keyWindow;
+        if (!SSHostWindow(w)) continue;
+        SSAttachWindow(w);
+        SS17Edge *edge = objc_getAssociatedObject(w,&edgeKey);
+        if (edge.view == w) found = YES;
+    }
+    ClockStage(found ? "attached" : "no-foreground-window");
+}
+
+__attribute__((constructor)) static void TweakInitialize(void) {
+    os_log(TweakLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
+    @autoreleasepool {
+        NSBundle *b = NSBundle.mainBundle;
+        NSString *bid = b.bundleIdentifier.lowercaseString;
+        if (!bid.length || ![b.bundlePath hasSuffix:@".app"] || objc_getClass("SpringBoard")) return;
+        for (NSString *s in @[@"springboard", @"preferences", @"passbook", @"wallet", @"bank", @"password", @"authenticator", @"alipay", @"health", @"keychain", @"payment", @"wiki.qaq.apelin"])
+            if ([bid containsString:s]) return;
+        NSString *process = NSProcessInfo.processInfo.processName.lowercaseString;
+        if (b.infoDictionary[@"NSExtension"]) return;
+        if ([bid hasPrefix:@"com.apple."]) {
+            for (NSString *host in @[@"widget", @"todayview", @"today-view", @"chronoservices", @"chronod", @"pegalus", @"druid"]) {
+                if ([bid containsString:host] || [process containsString:host]) return;
+            }
+        }
+        if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
+        SSQQ = [bid isEqualToString:@"com.tencent.mqq"];
+        MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
+        if (SSQQ) MSHookMessageEx(UIWindow.class,@selector(didAddSubview:),(IMP)SSQQAdded,(IMP *)&SSOriginalAdded);
+        MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,
+                                     UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,
+                                     UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification]) {
+                [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+                    static NSUInteger generation;
+                    NSUInteger ticket = ++generation;
+                    dispatch_async(dispatch_get_main_queue(), ^{ if (ticket == generation) CheckForegroundWindows(); });
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                        if (ticket == generation) CheckForegroundWindows();
+                    });
+                }];
+            }
+            CheckForegroundWindows();
+        });
+    }
+}
