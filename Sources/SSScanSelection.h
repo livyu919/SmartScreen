@@ -16,6 +16,9 @@ typedef NS_ENUM(NSInteger, SS17TextCommand) {
 
 @interface SS17ScanSelection : UIView
 @property(nonatomic,copy) void (^onCommand)(SS17TextCommand command, NSString *selection, UIButton *button);
+@property(nonatomic,copy) void (^selectionSettled)(NSString *text);
+@property(nonatomic,copy) void (^dragCommitted)(NSString *text);
+@property(nonatomic,copy) void (^selectionInterrupted)(void);
 @property(nonatomic) BOOL allowsTranslation;
 @property(nonatomic,weak) UIView *edgeAccessory;
 - (NSString *)selectedText;

@@ -39,10 +39,7 @@ static inline BOOL SSOnlineWindow(UIWindow *window) {
         !window.windowScene.screen.isCaptured && UIApplication.sharedApplication.protectedDataAvailable;
 }
 
-// Cloud handoff is local to this device and requires explicit review in Settings.
-static NSString *const SSOnlineItemType = @"com.user.smartscreen.translation-request.v1";
 static const NSUInteger SSOnlineMaxBytes = 60000;
-static const NSTimeInterval SSOnlineLifetime = 120;
 
 typedef void (^SSOnlineReply)(NSString *value, NSString *error);
 @interface SS17AppleOnline : NSObject

@@ -84,6 +84,7 @@
     if (_active && !_tracking) [self showMenu];
 }
 - (void)clearSelection {
+    if (self.selectionInterrupted) self.selectionInterrupted();
     _pressTicket++; _active = _tracking = _moving = _more = NO;
     self.edgeAccessory.alpha = 1;
     _feedback = nil;
@@ -223,6 +224,7 @@
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (_tracking) return;
+    if (self.selectionInterrupted) self.selectionInterrupted();
     _start = [touches.anyObject locationInView:self];
     _previousActive = _active; _previous = _span;
     NSInteger handle = [self handleAt:_start];
@@ -260,25 +262,39 @@
     if (!_tracking) return;
     _tracking = NO; _pressTicket++;
     if (!_startedOnLine) { [self clearSelection]; return; }
-    if (_moving) [self updateAt:[touches.anyObject locationInView:self]];
+    CGPoint end = [touches.anyObject locationInView:self];
+    BOOL moved = hypot(end.x-_start.x,end.y-_start.y) >= 4;
+    if (!_moving && moved) [self beginAdjusting];
+    BOOL plainTap = !_moving && !_handleDrag;
+    if (_moving) [self updateAt:end];
     else if (!_handleDrag) {
         NSUInteger i = _anchor.row;
         _span = SSBetween((SSMark){i,0},(SSMark){i,_rows[i].count-1});
     }
     _feedback = nil; _active = YES; _moving = _more = NO;
     [self setNeedsDisplay]; [self showMenu];
+    if (moved && self.dragCommitted) {
+        self.dragCommitted(self.selectedText);
+        return;
+    }
+    if (plainTap && _allowsTranslation && self.selectionSettled) self.selectionSettled(self.selectedText);
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_tracking) return;
     [self clearSelection];
     if (_previousActive) { _span = _previous; _active = YES; [self setNeedsDisplay]; [self showMenu]; }
 }
+- (void)interruptPendingTranslation {
+    if (self.selectionInterrupted) self.selectionInterrupted();
+}
 - (void)invoke:(UIButton *)button {
     if (!_active || _tracking || !self.window || self.hidden) return;
+    if (self.selectionInterrupted) self.selectionInterrupted();
     SS17TextCommand action = (SS17TextCommand)button.tag;
     if (action == SS17TextAll) {
         _span = SSBetween((SSMark){0,0},(SSMark){_rows.count-1,_rows.lastObject.count-1});
-        [self setNeedsDisplay]; [self setNeedsLayout]; return;
+        [self setNeedsDisplay]; [self setNeedsLayout];
+        return;
     }
     if (action == SS17TextMore || action == SS17TextBack) {
         _more = action == SS17TextMore; [self showMenu]; return;
@@ -315,6 +331,7 @@
                 [button setTitle:[@"  " stringByAppendingString:titles[action]] forState:UIControlStateNormal];
             }
         }
+        [button addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(invoke:) forControlEvents:UIControlEventTouchUpInside];
         if (_menu.subviews.count) {
             UIView *divider = [UIView new]; divider.tag = 750;

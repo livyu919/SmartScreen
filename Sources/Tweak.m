@@ -3,6 +3,7 @@
 #import "Panel.h"
 #import "SSScanSelection.h"
 #import "SSBallStyle.h"
+#import "SSMediaGeometry.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <Vision/Vision.h>
 #import <WebKit/WebKit.h>
@@ -24,20 +25,50 @@ static void ClockStage(const char *stage) {
 #endif
 }
 
-static BOOL SSQQ;
-static BOOL SSQQViewer(UIWindow *w) {
-    if (!SSQQ || !w.isKeyWindow || !w.rootViewController || w.windowLevel >= UIWindowLevelAlert) return NO;
+static BOOL SSOwnsPanel(UIWindow *window);
+static BOOL SSViewerName(NSString *name) {
+    BOOL media = [name containsString:@"photo"] || [name containsString:@"image"] ||
+        [name containsString:@"pic"] || [name containsString:@"media"] || [name containsString:@"asset"];
+    BOOL viewer = [name containsString:@"browser"] || [name containsString:@"viewer"] ||
+        [name containsString:@"preview"] || [name containsString:@"fullscreen"] ||
+        [name containsString:@"gallery"] || [name containsString:@"bigpic"] || [name containsString:@"lightbox"];
+    return (media && viewer) || [name containsString:@"galleryview"] || [name containsString:@"lightbox"];
+}
+static BOOL SSImageViewer(UIWindow *w) {
+    if (!w.isKeyWindow || !w.windowScene || !w.rootViewController || w.hidden || w.windowLevel >= UIWindowLevelAlert) return NO;
+    NSString *windowName = NSStringFromClass(w.class).lowercaseString;
+    for (NSString *word in @[@"alert",@"keyboard",@"inputwindow",@"texteffects",@"remoteview",@"secure",@"password",@"payment",@"login"]) {
+        if ([windowName containsString:word]) return NO;
+    }
     CGRect scene = w.windowScene.coordinateSpace.bounds;
     if (w.bounds.size.width < scene.size.width*.95 || w.bounds.size.height < scene.size.height*.95) return NO;
     UIViewController *vc = w.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
     if ([vc isKindOfClass:UIAlertController.class]) return NO;
     UIView *hit = [w hitTest:CGPointMake(CGRectGetMidX(w.bounds),CGRectGetMidY(w.bounds)) withEvent:nil];
-    for (UIResponder *p = hit; p; p = p.nextResponder) {
+    if (!hit) return NO;
+    BOOL largeBitmap = NO;
+    NSUInteger remaining = 96;
+    NSUInteger depth = 0;
+    for (UIResponder *p = hit; p && depth++ < 100; p = p.nextResponder) {
         NSString *name = NSStringFromClass(p.class).lowercaseString;
         if ([p isKindOfClass:UITableView.class] || [name containsString:@"messagecell"] || [name containsString:@"aiochat"] || [name containsString:@"webview"]) return NO;
-        BOOL photo = [name containsString:@"photo"] || [name containsString:@"image"] || [name containsString:@"pic"] || [name containsString:@"richmedia"];
-        if (photo && ([name containsString:@"browser"] || [name containsString:@"viewer"] || [name containsString:@"preview"] || [name containsString:@"fullscreen"] || [name containsString:@"gallery"] || [name containsString:@"bigpic"])) {
+        // Non-interactive UIImageView can resolve the center hit to its parent.
+        if (remaining && [p isKindOfClass:UIView.class] && p != w) {
+            UIView *host = (UIView *)p;
+            for (UIView *v in host.subviews.reverseObjectEnumerator) {
+                if (!remaining) break;
+                remaining--;
+                if (![v isKindOfClass:UIImageView.class] || v.hidden || v.alpha < .95) continue;
+                UIImageView *iv = (UIImageView *)v;
+                if (!iv.image || iv.isAnimating || iv.image.images.count || iv.image.isSymbolImage) continue;
+                if (hit != host && ![hit isDescendantOfView:iv]) continue;
+                CGRect shown = CGRectIntersection(w.bounds,[v convertRect:v.bounds toView:w]);
+                if (!CGRectIsEmpty(shown) && shown.size.width >= scene.size.width*.86 &&
+                    shown.size.height >= scene.size.height*.65) largeBitmap = YES;
+            }
+        }
+        if (SSViewerName(name)) {
             UIView *host = [p isKindOfClass:UIViewController.class] ? [(UIViewController *)p viewIfLoaded] : ([p isKindOfClass:UIView.class] ? (UIView *)p : nil);
             if (host.bounds.size.width >= scene.size.width*.9 && host.bounds.size.height >= scene.size.height*.8) return YES;
         }
@@ -47,11 +78,13 @@ static BOOL SSQQViewer(UIWindow *w) {
         }
         if (p == w) break;
     }
-    return NO;
+    return largeBitmap;
 }
 
 static BOOL SSHostWindow(UIWindow *w) {
-    return w.isKeyWindow && (w.windowLevel == UIWindowLevelNormal || (w.windowLevel > UIWindowLevelNormal && SSQQViewer(w)));
+    if (!w.isKeyWindow || w.windowLevel >= UIWindowLevelAlert) return NO;
+    if (w.windowLevel == UIWindowLevelNormal) return YES;
+    return w.windowLevel > UIWindowLevelNormal && (SSOwnsPanel(w) || SSImageViewer(w));
 }
 
 static BOOL Active(UIWindow *w) {
@@ -173,17 +206,19 @@ static BOOL SSValidTarget(UIWindow *w, UIView *target) {
     return target && target.window == w && SSFront(target,w) && !LayerBlock(target.layer,&budget,0,NO);
 }
 
-static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableArray<NSValue *> *out, int *budget, int depth) {
+static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableArray<NSValue *> *out, int *budget, int depth, BOOL viewingPhoto) {
     if (--*budget < 0 || depth > 100 || out.count >= 12 || view.hidden || view.alpha < .05) return;
     if ([view isKindOfClass:UIButton.class] || [view isKindOfClass:UITableView.class]) return;
     CGRect box = [view convertRect:view.bounds toView:target];
     if (view.clipsToBounds) clip = CGRectIntersection(clip,box);
     if (CGRectIsEmpty(clip)) return;
-    for (UIView *child in view.subviews.reverseObjectEnumerator) SSPictureRects(child,target,clip,out,budget,depth+1);
+    for (UIView *child in view.subviews.reverseObjectEnumerator) {
+        if (*budget <= 0 || out.count >= 12) break;
+        SSPictureRects(child,target,clip,out,budget,depth+1,viewingPhoto);
+    }
     if (out.count >= 12 || CGRectIsEmpty(box)) return;
     CGRect bounds = target.bounds;
-    CGPoint center = CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
-    if (!CGRectContainsPoint(CGRectIntersection(box,clip),center)) return;
+    if (CGRectIsEmpty(CGRectIntersection(box,clip))) return;
     CGSize s = CGSizeZero;
     BOOL fit = view.contentMode == UIViewContentModeScaleAspectFit;
     UIImageView *native = [view isKindOfClass:UIImageView.class] ? (UIImageView *)view : nil;
@@ -207,13 +242,14 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
         box = CGRectInset(box,MAX(0,(box.size.width-k*s.width)/2),MAX(0,(box.size.height-k*s.height)/2));
     }
     CGRect r = CGRectIntersection(box,clip);
-    if (!CGRectContainsPoint(r,center) || (r.size.width < bounds.size.width*.85 && r.size.height < bounds.size.height*.85)) return;
-    if (fabs(CGRectGetMidX(r)-center.x) > bounds.size.width*.12 || fabs(CGRectGetMidY(r)-center.y) > bounds.size.height*.12) return;
-    // Require an actual foreground viewer, not just a large inline image.
+    if (CGRectIsEmpty(r) || r.size.width < 64 || r.size.height < 48) return;
+    CGPoint center = CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r));
     UIView *hit = [target hitTest:center withEvent:nil];
-    BOOL viewer = SSQQ && [target isKindOfClass:UIWindow.class] && SSQQViewer((UIWindow *)target) &&
-        ([hit isDescendantOfView:view] || [view isDescendantOfView:hit] || [hit isDescendantOfView:view.superview]);
-    for (UIResponder *p = view; p && p != target; p = p.nextResponder) {
+    if (!hit) return;
+    BOOL direct = [hit isDescendantOfView:view] || [view isDescendantOfView:hit];
+    BOOL viewer = viewingPhoto && (direct || [hit isDescendantOfView:view.superview]);
+    NSUInteger hops = 0;
+    for (UIResponder *p = view; p && p != target && hops++ < 100; p = p.nextResponder) {
         UIView *host = [p isKindOfClass:UIViewController.class] ? [(UIViewController *)p viewIfLoaded] : ([p isKindOfClass:UIView.class] ? (UIView *)p : nil);
         if (!host || host.window != target.window) continue;
         NSString *name = NSStringFromClass(p.class).lowercaseString;
@@ -226,17 +262,17 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
             UIScrollView *scroll = (UIScrollView *)host;
             if (scroll.maximumZoomScale > scroll.minimumZoomScale && scroll.pinchGestureRecognizer.enabled) viewer = YES;
         }
-        BOOL media = [name containsString:@"photo"] || [name containsString:@"image"] || [name containsString:@"picture"] || [name containsString:@"media"];
-        if (media && ([name containsString:@"viewer"] || [name containsString:@"browser"] || [name containsString:@"preview"] || [name containsString:@"fullscreen"])) viewer = YES;
+        if (SSViewerName(name)) viewer = YES;
     }
-    if (!viewer) return;
+    if (!SSPhotoCandidate(r.origin.x-bounds.origin.x,r.origin.y-bounds.origin.y,r.size.width,r.size.height,
+                          bounds.size.width,bounds.size.height,viewer,direct && photo != nil)) return;
     CGFloat area = r.size.width*r.size.height;
     NSUInteger position = 0;
     for (NSValue *item in out) {
         CGRect other = item.CGRectValue;
         CGFloat otherArea = other.size.width*other.size.height;
         CGRect overlap = CGRectIntersection(other,r);
-        if (!CGRectIsEmpty(overlap) && overlap.size.width*overlap.size.height >= .95*MAX(area,otherArea)) return;
+        if (!CGRectIsEmpty(overlap) && SSDuplicatePhoto(area,otherArea,overlap.size.width*overlap.size.height)) return;
         if (otherArea >= area) position++;
     }
     [out insertObject:[NSValue valueWithCGRect:r] atIndex:position];
@@ -544,7 +580,8 @@ static UIPanGestureRecognizer *SSBallPan;
         if (error) { [edge hint:@"网页脚本执行失败，请刷新页面后重试"]; return; }
         if ([value isKindOfClass:NSNumber.class]) { [edge hint:@"网页正文加载中，请稍后再点"]; return; }
         if (![value isKindOfClass:NSString.class]) { [edge hint:@"网页处于输入状态或受保护"]; return; }
-        if (![value length]) { [edge hint:@"当前区域没有可提取的网页文字"]; return; }
+        // A text-free page may still contain a photo. Only an explicit system
+        // paste can supply one here; never snapshot a web view.
         edge.ball.hidden = YES;
         SS17Panel *panel = [[SS17Panel alloc] initWithFrame:w.bounds];
         [w addSubview:panel]; edge.panel = panel;
@@ -595,8 +632,9 @@ static UIPanGestureRecognizer *SSBallPan;
     }
     NSMutableArray<NSValue *> *regions = [NSMutableArray array];
     int imageBudget = 6000;
-    if (target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0);
-    if (imageBudget <= 0 || regions.count != 1) [regions removeAllObjects];
+    if (target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
+    if (imageBudget <= 0) [regions removeAllObjects];
+    if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
@@ -618,7 +656,8 @@ static UIPanGestureRecognizer *SSBallPan;
     });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
-        BOOL success = [handler performRequests:job error:nil];
+        BOOL completed = [handler performRequests:job error:nil];
+        BOOL success = completed || ocr.results != nil;
         NSMutableArray *lines = [NSMutableArray array], *codes = [NSMutableArray array];
         NSMutableArray<SS17ScanLine *> *rows = [NSMutableArray array];
         for (VNRecognizedTextObservation *item in ocr.results) {
@@ -639,7 +678,12 @@ static UIPanGestureRecognizer *SSBallPan;
         NSMutableArray *pictures = [NSMutableArray array], *captions = [NSMutableArray array];
         for (NSValue *region in regions) {
             CGRect r = CGRectOffset(region.CGRectValue,-visible.origin.x,-visible.origin.y);
-            CGRect px = CGRectApplyAffineTransform(r,CGAffineTransformMakeScale(image.scale,image.scale));
+            CGRect extent = CGRectMake(0,0,CGImageGetWidth(image.CGImage),CGImageGetHeight(image.CGImage));
+            CGRect px = CGRectIntegral(CGRectApplyAffineTransform(r,CGAffineTransformMakeScale(image.scale,image.scale)));
+            px = CGRectIntersection(extent,px);
+            if (!SSValidPixelCrop(px.origin.x,px.origin.y,px.size.width,px.size.height,extent.size.width,extent.size.height)) continue;
+            // The panel already includes the complete rendered page.
+            if (CGRectEqualToRect(px,extent)) continue;
             CGImageRef crop = CGImageCreateWithImageInRect(image.CGImage,px);
             if (!crop) continue;
             [pictures addObject:[UIImage imageWithCGImage:crop scale:image.scale orientation:UIImageOrientationUp]];
@@ -685,6 +729,10 @@ static UIPanGestureRecognizer *SSBallPan;
 @end
 
 static char edgeKey;
+static BOOL SSOwnsPanel(UIWindow *window) {
+    SS17Edge *edge = objc_getAssociatedObject(window,&edgeKey);
+    return edge && edge.panel.superview == window;
+}
 static void (*OriginalKey)(UIWindow *, SEL);
 static void SSAttachWindow(UIWindow *w) {
     if (!SSHostWindow(w)) return;
@@ -704,18 +752,24 @@ static void SSAttachWindow(UIWindow *w) {
 }
 
 static void (*SSOriginalAdded)(UIWindow *, SEL, UIView *);
-static void SSQQAdded(UIWindow *w, SEL sel, UIView *child) {
+static char SSWindowContentRefreshKey;
+static void SSWindowAdded(UIWindow *w, SEL sel, UIView *child) {
     SSOriginalAdded(w,sel,child);
+    if (!w.isKeyWindow || w.hidden || !w.windowScene || w.windowLevel >= UIWindowLevelAlert) return;
     SS17Edge *edge = objc_getAssociatedObject(w,&edgeKey);
-    if (!w.isKeyWindow || child == edge.ball || child == edge.panel || child == edge.hint || edge.requests) return;
+    if (child == edge.ball || child == edge.panel || child == edge.hint || edge.requests || edge.imageScanActive || edge.panel.superview) return;
+    if (objc_getAssociatedObject(w,&SSWindowContentRefreshKey)) return;
+    objc_setAssociatedObject(w,&SSWindowContentRefreshKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIWindow *weakWindow = w;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         UIWindow *window = weakWindow;
-        if (!window.isKeyWindow) return;
+        if (!window) return;
+        objc_setAssociatedObject(window,&SSWindowContentRefreshKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!window.isKeyWindow || window.windowScene.keyWindow != window || window.hidden) return;
         SS17Edge *current = objc_getAssociatedObject(window,&edgeKey);
-        if (current.panel.superview || current.requests || current.hint.superview) return;
+        if (current.panel.superview || current.requests || current.imageScanActive || current.hint.superview) return;
         if (!current) SSAttachWindow(window);
-        else if (current.ball.hidden || window.subviews.lastObject != current.ball) [current refreshButton];
+        else if (!current.ball || current.ball.hidden || window.subviews.lastObject != current.ball) [current refreshButton];
     });
 }
 
@@ -777,9 +831,8 @@ __attribute__((constructor)) static void TweakInitialize(void) {
             }
         }
         if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
-        SSQQ = [bid isEqualToString:@"com.tencent.mqq"];
         MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
-        if (SSQQ) MSHookMessageEx(UIWindow.class,@selector(didAddSubview:),(IMP)SSQQAdded,(IMP *)&SSOriginalAdded);
+        MSHookMessageEx(UIWindow.class,@selector(didAddSubview:),(IMP)SSWindowAdded,(IMP *)&SSOriginalAdded);
         MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,

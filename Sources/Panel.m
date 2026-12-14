@@ -4,6 +4,8 @@
 #import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
 #import "SSOnlineTranslation.h"
+#import "SSTranslationTask.h"
+#import "SSTranslationCard.h"
 
 // The authorization prompt or share sheet can outlive the panel. Track saves per scene.
 static NSCountedSet *SSPhotoExports;
@@ -56,8 +58,10 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-@interface SS17Panel () <UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
-- (void)requestText:(NSString *)text chinese:(BOOL)chinese reply:(void (^)(NSString *, NSString *))reply;
+@interface SS17Panel () <UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
+- (void)chooseTranslation:(NSString *)text;
+- (void)translateOCR:(NSString *)source chinese:(BOOL)chinese;
+- (void)queueTranslation:(NSString *)text inlineSelection:(BOOL)inlineSelection;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
 - (void)showPageText;
 - (void)updateCropControls;
@@ -65,11 +69,13 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
 - (void)shareItem:(id)item fromButton:(UIButton *)button;
 - (void)stopTranslation;
 - (void)recognizeCrop:(UIImage *)crop;
+- (void)readPreview:(UIImage *)photo;
 - (void)showPicture:(NSUInteger)index;
 - (void)showOverview;
 - (void)updateHighlights;
 - (void)previewCurrentPicture;
 - (void)copyRecognizedText:(NSString *)text;
+- (void)finishDragCopy:(NSString *)text;
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button;
 - (void)presentCopyBar:(NSURL *)url message:(NSString *)message;
 - (void)editImage:(UIImage *)image;
@@ -86,6 +92,7 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     NSLayoutConstraint *_sheetHeight;
     UIViewPropertyAnimator *_snapAnimator;
     UIPanGestureRecognizer *_wordSheetPan;
+    __weak UIGestureRecognizer *_selectionGesture;
     CGFloat _panStart;
     BOOL _expanded, _resizing, _translationWasExpanded;
     NSArray<UIMenuElement *> *_pageActions;
@@ -110,7 +117,8 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     BOOL _pageSheet, _pageExpanded;
     CGPoint _pageOffset;
     NSUInteger _pictureIndex;
-    NSProgress *_fullTask, *_cropTask;
+    NSProgress *_fullTask, *_cropTask, *_previewTask;
+    __weak UIButton *_readPreview;
     UIControl *_overview, *_photoLayer;
     NSArray<SS17ScanLine *> *_scanLines;
     SS17ScanSelection *_inlineSelection;
@@ -120,6 +128,8 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     UIButton *_photoShortcut;
     __weak UIButton *_photoMore;
     BOOL _exportingPhoto, _resumeExport, _exportSucceeded;
+    __weak UIActivityViewController *_photoShare;
+    void (^_shareDismissed)(void);
     NSString *_exportNotice;
     NSHashTable<UIImage *> *_savedPhotos;
     BOOL _cropFailed;
@@ -127,7 +137,8 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     CGPoint _cropStart;
     UIView *_cropBox;
     UIImage *_manualCrop;
-    SS17AppleOnline *_translationJob;
+    SS17TranslationCard *_translationCard;
+    NSUInteger _selectionVersion;
     SSOnlineEngine _activeEngine;
     UIView *_sheetView;
 }
@@ -223,6 +234,7 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
 }
 - (void)moveSheet:(UIPanGestureRecognizer *)pan {
     if (pan.state == UIGestureRecognizerStateBegan) {
+        ++_selectionVersion;
         CALayer *shown = _surface.layer.presentationLayer;
         _panStart = CGRectGetHeight(shown ? shown.bounds : _surface.bounds);
         _resizing = YES;
@@ -284,6 +296,8 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
 }
 - (void)header:(NSString *)title {
     [self stopTranslation];
+    [_previewTask cancel]; _previewTask = nil; _readPreview = nil;
+    _selectionGesture = nil;
     [_inlineSelection clearSelection]; _inlineSelection.hidden = YES;
     _pageSheet = NO;
     [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
@@ -302,7 +316,7 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
     __weak typeof(self) weak = self;
     NSMutableArray *items = [NSMutableArray arrayWithObject:label];
     [_fullTask cancel]; _fullTask = nil;
-    if (_source && _visiblePage) {
+    if (_source) {
         self.pasteConfiguration = [[UIPasteConfiguration alloc] initWithTypeIdentifiersForAcceptingClass:UIImage.class];
         UIPasteControlConfiguration *config = [UIPasteControlConfiguration new];
         config.displayMode = UIPasteControlDisplayModeIconOnly;
@@ -403,25 +417,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     SSOnlineEngine engine = SSCurrentEngine();
     if (engine == _activeEngine) return;
     _activeEngine = engine;
+    ++_selectionVersion;
     _inlineSelection.allowsTranslation = engine != SSEngineNone;
     [self stopTranslation];
     _translate.hidden = engine == SSEngineNone;
     if (_words.superview && !_copyBar) [self refresh];
     if (_photoMore) [self updateCropControls];
-}
-- (void)requestText:(NSString *)text chinese:(BOOL)chinese reply:(void (^)(NSString *, NSString *))reply {
-    if (![self canUseOCR] || !text.length || SSCurrentEngine() != SSEngineApple) { [self stopTranslation]; return; }
-    [_translationJob cancel];
-    _translationJob = [SS17AppleOnline new];
-    __weak SS17AppleOnline *ticket = _translationJob;
-    __weak typeof(self) weak = self;
-    [_translationJob startText:text toChinese:chinese reply:^(NSString *value, NSString *error) {
-        SS17Panel *panel = weak;
-        if (!panel || !ticket || panel->_translationJob != ticket) return;
-        panel->_translationJob = nil;
-        if (![panel canUseOCR] || SSCurrentEngine() != SSEngineApple) { [panel stopTranslation]; return; }
-        reply(value,error);
-    }];
 }
 - (void)refresh {
     if (_sheetView) return;
@@ -445,7 +446,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIAction *zh = [UIAction actionWithTitle:[SSEngineTitle(currentEngine) stringByAppendingString:@" · 英译中"] image:nil identifier:nil handler:^(__unused UIAction *action){ [targetPanel translateToChinese:YES]; }];
     UIAction *en = [UIAction actionWithTitle:[SSEngineTitle(currentEngine) stringByAppendingString:@" · 中译英"] image:nil identifier:nil handler:^(__unused UIAction *action){ [targetPanel translateToChinese:NO]; }];
     if (!canTranslate) zh.attributes = en.attributes = UIMenuElementAttributesDisabled;
-    _translate.menu = enabled ? [UIMenu menuWithTitle:(s.length ? @"翻译选文" : @"翻译全文") children:@[zh,en]] : nil;
+    _translate.menu = nil;
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     if (enabled) [items addObjectsFromArray:@[zh,en]];
@@ -631,6 +632,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if ([_picked containsIndex:path.item]) [_picked removeIndex:path.item];
     else [_picked addIndex:path.item];
     [self refresh];
+    [self queueTranslation:self.selection inlineSelection:NO];
 }
 - (NSUInteger)wordAtPoint:(CGPoint)point {
     NSIndexPath *hit = [_words indexPathForItemAtPoint:point];
@@ -698,16 +700,26 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         if (CGPointEqualToPoint(d,CGPointZero)) d = [(UIPanGestureRecognizer *)gesture velocityInView:self];
         return !_dragging && !_resizing && fabs(d.y) > fabs(d.x);
     }
+    if (gesture.view == _words && [gesture isKindOfClass:UILongPressGestureRecognizer.class]) {
+        return !_dragging && !_resizing && !_words.decelerating && !_sheetView &&
+            [self wordAtPoint:[gesture locationInView:_words]] != NSNotFound;
+    }
     return [super gestureRecognizerShouldBegin:gesture];
 }
-- (void)dragWords:(UIPanGestureRecognizer *)pan {
+- (void)dragWords:(UIGestureRecognizer *)pan {
+    if (!_words || pan.view != _words || _sheetView || _copyBar) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        if (_selectionGesture || _dragging || _resizing) return;
+    } else if (_selectionGesture != pan) return;
     CGPoint point = [pan locationInView:_words];
     NSUInteger index = [self wordAtPoint:point];
     _dragPosition = CGPointMake(point.x - _words.bounds.origin.x, point.y - _words.bounds.origin.y);
     if (pan.state == UIGestureRecognizerStateBegan) {
-        CGPoint delta = [pan translationInView:_words];
+        ++_selectionVersion;
+        CGPoint delta = [pan isKindOfClass:UIPanGestureRecognizer.class] ? [(UIPanGestureRecognizer *)pan translationInView:_words] : CGPointZero;
         _dragAnchor = [self wordAtPoint:CGPointMake(point.x-delta.x,point.y-delta.y)];
         if (_dragAnchor == NSNotFound) return;
+        _selectionGesture = pan;
         _beforeDrag = _picked.copy; _dragEnd = NSNotFound;
         NSDictionary *options = SSOptions();
         _dragFeedback = (![options[@"silent"] boolValue] && [options[@"dragHaptic"] boolValue]) ? [UISelectionFeedbackGenerator new] : nil;
@@ -723,23 +735,34 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         }
     }
     if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
-        if (pan.state == UIGestureRecognizerStateEnded) [self extendDragTo:index];
+        BOOL settled = _dragging && pan.state == UIGestureRecognizerStateEnded;
+        if (settled) [self extendDragTo:index];
         else if (_beforeDrag) { _picked = _beforeDrag.mutableCopy; [self refresh]; }
+        BOOL copyDrag = settled && _dragAnchor != _dragEnd && _dragEnd != NSNotFound &&
+            ![_picked isEqualToIndexSet:_beforeDrag];
         _beforeDrag = nil;
         _dragFeedback = nil;
         _dragging = NO;
         [_dragScroll invalidate]; _dragScroll = nil;
         _dragAnchor = NSNotFound;
         [self refresh];
+        _selectionGesture = nil;
+        ++_selectionVersion;
+        if (copyDrag) [self finishDragCopy:self.selection];
     }
 }
+- (void)scrollViewWillBeginDragging:(UIScrollView *)view {
+    if (view == _words) ++_selectionVersion;
+}
 - (void)toggleAll {
+    ++_selectionVersion;
     if (_dragging) return;
     if (_picked.count == _ranges.count) { [self clearSelection]; return; }
     [_picked addIndexesInRange:NSMakeRange(0,_ranges.count)];
     [self refresh];
 }
 - (void)clearSelection {
+    ++_selectionVersion;
     [_picked removeAllIndexes];
     [self refresh];
 }
@@ -774,6 +797,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     characters(NSMakeRange(cursor,_source.length-cursor));
 }
 - (void)splitSelection {
+    ++_selectionVersion;
     if (_dragging || _resizing || !_ranges.count) return;
     NSMutableIndexSet *selection = [NSMutableIndexSet indexSet];
     [_picked enumerateIndexesUsingBlock:^(NSUInteger i, __unused BOOL *stop) {
@@ -808,8 +832,13 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [self showPicture:0];
 }
 - (void)pasteItemProviders:(NSArray<NSItemProvider *> *)providers {
-    NSItemProvider *provider = providers.firstObject;
-    if (!_source || _sheetView || ![self canUseOCR] || ![provider canLoadObjectOfClass:UIImage.class]) return;
+    if (!_source || _sheetView || _copyBar || _photoLayer || _exportingPhoto || ![self canUseOCR]) return;
+    NSItemProvider *provider = nil;
+    for (NSItemProvider *item in providers) {
+        if ([item canLoadObjectOfClass:UIImage.class]) { provider = item; break; }
+    }
+    if (!provider) { [self showNotice:@"没有可用的图片" success:NO]; return; }
+    ++_selectionVersion;
     [_fullTask cancel];
     NSProgress *task = [NSProgress progressWithTotalUnitCount:1]; _fullTask = task;
     UILabel *title = (UILabel *)[(UIStackView *)_stack.arrangedSubviews.firstObject arrangedSubviews].firstObject;
@@ -824,13 +853,16 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
                 if (!panel || panel->_fullTask != task || task.cancelled) return;
                 panel->_fullTask = nil;
                 if (![panel canUseOCR] || panel->_sheetView) { title.text = @"已取消识别"; return; }
-                if (!text) { title.text = @"整图识别失败"; return; }
+                if (!photo || photo.images.count || photo.size.width <= 0 || photo.size.height <= 0) {
+                    title.text = @"无法读取静态图片"; return;
+                }
                 NSMutableArray *images = panel->_pictures.mutableCopy ?: [NSMutableArray array];
                 NSMutableArray *texts = panel->_captions.mutableCopy ?: [NSMutableArray array];
                 if (panel->_hasFullImage) { [images removeObjectAtIndex:0]; [texts removeObjectAtIndex:0]; }
-                [images insertObject:photo atIndex:0]; [texts insertObject:text atIndex:0];
+                [images insertObject:photo atIndex:0]; [texts insertObject:text ?: @"" atIndex:0];
                 panel->_hasFullImage = YES;
                 [panel offerPictures:images texts:texts];
+                if (!text) [panel showNotice:@"识字失败，图片仍可保存或分享" success:NO];
             });
         });
     }];
@@ -867,6 +899,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         _inlineSelection.allowsTranslation = SSTranslationEnabled();
         _inlineSelection.onCommand = ^(SS17TextCommand command, NSString *text, UIButton *source) {
             [weak runInlineCommand:command text:text button:source];
+        };
+        _inlineSelection.selectionSettled = ^(NSString *value){ [weak queueTranslation:value inlineSelection:YES]; };
+        _inlineSelection.dragCommitted = ^(NSString *value){ [weak finishDragCopy:value]; };
+        _inlineSelection.selectionInterrupted = ^{
+            SS17Panel *panel = weak;
+            if (panel) ++panel->_selectionVersion;
         };
         [_overview addSubview:_inlineSelection];
     }
@@ -923,6 +961,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 - (void)previewCurrentPicture { [self showPicture:_pictureIndex]; }
 - (void)showOverview {
     if (!_overview) { [self showPageText]; return; }
+    [_previewTask cancel]; _previewTask = nil; _readPreview = nil;
     if (!_surface.hidden && _pageSheet && _words.superview) {
         _pageExpanded = _sheetView ? _translationWasExpanded : _expanded;
         _pageOffset = _words.contentOffset;
@@ -931,6 +970,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [_fullTask cancel]; _fullTask = nil;
     [_dragScroll invalidate]; _dragScroll = nil; _dragging = NO; _resizing = NO;
     _dragFeedback = nil; _beforeDrag = nil;
+    _selectionGesture = nil;
     [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
     [_inlineSelection clearSelection]; _inlineSelection.hidden = NO;
     _surface.hidden = YES; _quickBar.hidden = _photoShortcut.hidden = NO;
@@ -992,14 +1032,43 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     _resumeExport = YES;
     [self resumePhotoExportIfNeeded];
 }
-- (void)sharePhoto:(UIImage *)photo {
-    if (_exportingPhoto || ![self canUseOCR]) return;
-    UIWindow *window = self.window;
+- (BOOL)isCurrentPhoto:(UIImage *)photo {
+    return photo && [self canUseOCR] && !self.hidden && !_exportingPhoto && !_copyBar &&
+        _photoLayer.superview == self && !_photoLayer.hidden && _pictureIndex < _pictures.count &&
+        _pictures[_pictureIndex] == photo;
+}
+- (void)stopPreviewRead {
+    if (!_previewTask) return;
+    [_previewTask cancel]; _previewTask = nil;
+    [self updateCropControls];
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller {
+    if (_photoShare && controller.presentedViewController == _photoShare && _shareDismissed) {
+        // Prefer the activity result if UIKit also reports an interactive dismissal.
+        dispatch_async(dispatch_get_main_queue(),_shareDismissed);
+    }
+}
+static UIViewController *SSPhotoPresenter(UIWindow *window) {
     UIViewController *vc = window.rootViewController;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
-    if (vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) {
+    for (NSUInteger i=0; vc && i<24; i++) {
+        if (vc.isBeingDismissed || vc.isBeingPresented || [vc isKindOfClass:UIAlertController.class] ||
+            [vc isKindOfClass:UIActivityViewController.class]) return nil;
+        UIViewController *next = vc.presentedViewController;
+        if (!next && [vc isKindOfClass:UINavigationController.class]) next = [(UINavigationController *)vc visibleViewController];
+        if (!next && [vc isKindOfClass:UITabBarController.class]) next = [(UITabBarController *)vc selectedViewController];
+        if (!next || next == vc) return vc.viewIfLoaded.window == window ? vc : nil;
+        vc = next;
+    }
+    return nil;
+}
+- (void)sharePhoto:(UIImage *)photo {
+    if (![self isCurrentPhoto:photo]) return;
+    UIWindow *window = self.window;
+    UIViewController *vc = SSPhotoPresenter(window);
+    if (!vc) {
         [self showNotice:@"暂时无法打开分享" success:NO]; return;
     }
+    [self stopPreviewRead];
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[photo] applicationActivities:nil];
     sheet.popoverPresentationController.sourceView = vc.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds),CGRectGetMidY(vc.view.bounds),1,1);
@@ -1013,6 +1082,8 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         ended = YES;
         finishExport();
         SS17Panel *panel = weak;
+        if (!panel) return;
+        panel->_shareDismissed = nil; panel->_photoShare = nil;
         if (!panel.superview) return;
         [panel finishPhoto:photo saved:saved error:message];
     };
@@ -1020,15 +1091,18 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         BOOL saved = completed && !error && [type isEqualToString:UIActivityTypeSaveToCameraRoll];
         dispatch_async(dispatch_get_main_queue(), ^{ finish(saved,error ? @"操作失败，请重试" : nil); });
     };
+    _photoShare = sheet;
+    _shareDismissed = ^{ finish(NO,nil); };
     [vc presentViewController:sheet animated:YES completion:nil];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!sheet.presentingViewController) finish(NO,@"暂时无法打开分享");
+    if (!sheet.presentationController.delegate) sheet.presentationController.delegate = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        if (!ended && !sheet.presentingViewController && !sheet.viewIfLoaded.window) finish(NO,@"暂时无法打开分享");
     });
 }
 - (void)savePhoto:(UIImage *)photo button:(UIButton *)button {
-    if (![self canUseOCR] || !button.enabled || _exportingPhoto || [_savedPhotos containsObject:photo]) return;
-    if (![_photoLayer isDescendantOfView:self] || ![button isDescendantOfView:_photoLayer] ||
-        _pictureIndex >= _pictures.count || _pictures[_pictureIndex] != photo) return;
+    if (![self isCurrentPhoto:photo] || !button.enabled || [_savedPhotos containsObject:photo] ||
+        ![button isDescendantOfView:_photoLayer]) return;
+    [self stopPreviewRead];
     NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
     if (![purpose isKindOfClass:NSString.class] || !purpose.length) { [self sharePhoto:photo]; return; }
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
@@ -1080,9 +1154,39 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (gesture.direction == UISwipeGestureRecognizerDirectionLeft) [self showPicture:_pictureIndex+1];
     else if (_pictureIndex) [self showPicture:_pictureIndex-1];
 }
+- (void)readPreview:(UIImage *)photo {
+    if (_previewTask || _exportingPhoto || !_photoLayer || ![self canUseOCR] ||
+        _pictureIndex >= _pictures.count || _pictures[_pictureIndex] != photo) return;
+    if (photo == _manualCrop && _cropTask) return;
+    NSUInteger index = _pictureIndex;
+    NSProgress *work = [NSProgress progressWithTotalUnitCount:1];
+    _previewTask = work;
+    [self updateCropControls];
+    __weak typeof(self) weak = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
+        NSString *value = SSReadFullImage(photo,work);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SS17Panel *panel = weak;
+            if (!panel || work.cancelled || panel->_previewTask != work) return;
+            panel->_previewTask = nil;
+            if (!panel->_photoLayer || index >= panel->_pictures.count || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
+            if (![panel canUseOCR] || panel->_exportingPhoto) { [panel updateCropControls]; return; }
+            if (![value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+                [panel updateCropControls];
+                [panel showNotice:value ? @"未识别到文字" : @"识别失败，可重试或框选" success:NO];
+                return;
+            }
+            NSMutableArray *captions = panel->_captions.mutableCopy;
+            captions[index] = value; panel->_captions = captions.copy;
+            if (photo == panel->_manualCrop) panel->_cropFailed = NO;
+            [panel showText:value codes:photo == panel.visiblePage ? panel->_pageCodes : @[] isCode:NO];
+        });
+    }});
+}
 - (void)showPicture:(NSUInteger)index {
     if (index >= _pictures.count || _exportingPhoto || ![self canUseOCR]) return;
     [self showOverview];
+    self.pasteConfiguration = nil;
     _pictureIndex = index;
     _inlineSelection.hidden = YES;
     UIImage *photo = _pictures[index];
@@ -1116,20 +1220,29 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }
     UIButton *copy = SSTool(@"复制",@"doc.on.doc",^{
         SS17Panel *panel = weak;
-        if (![panel canUseOCR]) return;
+        if (![panel isCurrentPhoto:photo]) return;
         NSData *png = UIImagePNGRepresentation(photo);
         if (!png) { [panel showNotice:@"复制失败" success:NO]; return; }
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.png":png}] options:@{UIPasteboardOptionLocalOnly:@YES}];
         [panel showNotice:@"已复制图片" success:YES];
     });
-    UIButton *edit = SSTool(@"编辑",@"crop",^{ [weak editImage:photo]; });
+    UIButton *edit = SSTool(@"编辑",@"crop",^{ if ([weak isCurrentPhoto:photo]) [weak editImage:photo]; });
+    UIButton *read = SSTool(@"识字",@"text.viewfinder",^{
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR] || !panel->_photoLayer || panel->_pictureIndex != index ||
+            index >= panel->_pictures.count || panel->_pictures[index] != photo) return;
+        NSString *text = panel->_captions[index];
+        if (!text.length) { [panel readPreview:photo]; return; }
+        [panel showText:text codes:photo == panel.visiblePage ? panel->_pageCodes : @[] isCode:NO];
+    });
+    _readPreview = read;
     BOOL saved = [_savedPhotos containsObject:photo];
     UIButton *save = SSTool(saved ? @"已保存" : @"保存",saved ? @"checkmark.circle" : @"square.and.arrow.down",^{});
     save.tintColor = UIColor.systemBlueColor; save.enabled = !saved;
     [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
     UIButton *share = SSTool(@"分享",@"square.and.arrow.up",^{ [weak sharePhoto:photo]; });
     UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
-    UIStackView *tools = Row(@[copy,edit,save,share,more]);
+    UIStackView *tools = Row(@[read,copy,edit,save,share,more]);
     tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
     tools.backgroundColor = UIColor.systemBackgroundColor; tools.layer.cornerRadius = 14;
     tools.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:tools];
@@ -1157,7 +1270,11 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (!_photoMore || _pictureIndex >= _pictures.count) return;
     NSUInteger index = _pictureIndex;
     UIImage *photo = _pictures[index];
-    BOOL working = photo == _manualCrop && _cropTask != nil;
+    BOOL working = _previewTask != nil || (photo == _manualCrop && _cropTask != nil);
+    _readPreview.enabled = !working;
+    UIButtonConfiguration *readConfig = _readPreview.configuration;
+    readConfig.showsActivityIndicator = working;
+    _readPreview.configuration = readConfig;
     BOOL retry = photo == _manualCrop && _cropFailed;
     BOOL hasText = _captions[index].length > 0;
     __weak typeof(self) weak = self;
@@ -1173,20 +1290,19 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         }
         [menu addObject:[UIMenu menuWithTitle:@"切换图片" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:choices]];
     }
-    NSString *name = working ? @"识别中…" : (retry ? @"重试识别" : (hasText ? @"图中文字" : @"未识别到文字"));
+    NSString *name = working ? @"识别中…" : (retry ? @"重试识别" : (hasText ? @"重新识别图片" : @"识别图中文字"));
     UIAction *words = [UIAction actionWithTitle:name image:[UIImage systemImageNamed:@"text.viewfinder"] identifier:nil handler:^(__unused UIAction *action) {
         SS17Panel *panel = weak;
-        if (![panel canUseOCR] || !panel->_photoLayer || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
-        if (retry) { [panel recognizeCrop:photo]; return; }
-        [panel showText:panel->_captions[index] codes:photo == panel.visiblePage ? panel->_pageCodes : @[] isCode:NO];
+        if (![panel isCurrentPhoto:photo] || panel->_pictureIndex != index) return;
+        [panel readPreview:photo];
     }];
-    if (working || (!hasText && !retry)) words.attributes = UIMenuElementAttributesDisabled;
+    if (working) words.attributes = UIMenuElementAttributesDisabled;
     [menu addObject:words];
     NSString *photoTitle = [@"图片翻译 · " stringByAppendingString:SSEngineTitle(SSCurrentEngine())];
     UIAction *translate = [UIAction actionWithTitle:photoTitle image:[UIImage systemImageNamed:@"character.book.closed"] identifier:nil handler:^(__unused UIAction *action) {
         SS17Panel *panel = weak;
         if (!SSTranslationEnabled()) return;
-        if (![panel canUseOCR] || !panel->_photoLayer || panel->_pictureIndex != index || panel->_pictures[index] != photo) return;
+        if (![panel isCurrentPhoto:photo] || panel->_pictureIndex != index) return;
         NSString *value = panel->_captions[index];
         [panel showText:value codes:@[] isCode:NO];
         [panel chooseTranslation:value];
@@ -1300,6 +1416,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 - (void)showPageText {
     [_inlineSelection clearSelection]; _inlineSelection.hidden = YES;
     if (_pageSheet && _words.superview && _surface.hidden && _overview && !_copyBar) {
+        [_previewTask cancel]; _previewTask = nil; _readPreview = nil;
         [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
         _quickBar.hidden = _photoShortcut.hidden = YES;
         _surface.hidden = NO;
@@ -1431,8 +1548,19 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         default: break;
     }
 }
+- (void)interruptPendingTranslation { ++_selectionVersion; }
+- (void)finishDragCopy:(NSString *)text {
+    ++_selectionVersion;
+    if (![self canUseOCR] || !text.length || _sheetView || _photoLayer || _copyBar || self.hidden) return;
+    if (![SSOptions()[@"copyAfterDrag"] boolValue]) return;
+    // Do not trigger the optional web search when simply adjusting a selection.
+    [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text.copy}]
+                                     options:@{UIPasteboardOptionLocalOnly:@YES}];
+    [self showNotice:@"已复制选文" success:YES];
+}
 - (void)copyRecognizedText:(NSString *)text {
     if (![self canUseOCR] || !text.length || _copyBar) return;
+    ++_selectionVersion;
     [_inlineSelection clearSelection];
     [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text}] options:@{UIPasteboardOptionLocalOnly:@YES}];
     NSURL *url = SSBrowserSearchURL(text);
@@ -1460,11 +1588,13 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {
-        _translate = SSTool(@"翻译", @"character.book.closed", ^{});
-        _translate.showsMenuAsPrimaryAction = YES;
+        _translate = SSTool(@"翻译", @"character.book.closed", ^{ [weak chooseTranslation:[weak ocrInput]]; });
         [tools addObject:_translate];
     }
     [tools addObjectsFromArray:@[_shareSelection,_actions]];
+    for (UIButton *tool in tools) {
+        [tool addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
+    }
     UIView *divider = [UIView new]; divider.backgroundColor = UIColor.separatorColor;
     [divider.heightAnchor constraintEqualToConstant:1.0/MAX(1,self.traitCollection.displayScale)].active = YES;
     [_stack addArrangedSubview:divider];
@@ -1478,6 +1608,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak typeof(self) weak = self;
     UIStackView *header = (UIStackView *)_stack.arrangedSubviews.firstObject;
     _selectAll = Button(@"全选", ^{ [weak toggleAll]; });
+    [_selectAll addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
     [_selectAll.widthAnchor constraintGreaterThanOrEqualToConstant:54].active = YES;
     [header addArrangedSubview:_selectAll];
     NSMutableArray *navigation = [NSMutableArray array];
@@ -1516,6 +1647,14 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     pan.maximumNumberOfTouches = 1; pan.delegate = self;
     [_words addGestureRecognizer:pan];
     _wordSheetPan = [self enableSheetPan:_words];
+    // Quick vertical swipes still scroll. Holding a chip first selects in either axis.
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(dragWords:)];
+    hold.minimumPressDuration = .28; hold.allowableMovement = 8;
+    hold.numberOfTouchesRequired = 1; hold.delegate = self;
+    [_words addGestureRecognizer:hold];
+    [_words.panGestureRecognizer requireGestureRecognizerToFail:hold];
+    [_wordSheetPan requireGestureRecognizerToFail:hold];
+    [pan requireGestureRecognizerToFail:hold];
     [_words.panGestureRecognizer requireGestureRecognizerToFail:pan];
     [_words.panGestureRecognizer requireGestureRecognizerToFail:_wordSheetPan];
     [_stack addArrangedSubview:_words];
@@ -1532,9 +1671,16 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }
     if (!self.superview) {
         [_inlineSelection clearSelection]; _inlineSelection.onCommand = nil;
+        _inlineSelection.dragCommitted = nil;
+        if (_shareDismissed) {
+            void (^dismissed)(void) = _shareDismissed;
+            _shareDismissed = nil; dismissed();
+        }
+        _inlineSelection.selectionSettled = nil; _inlineSelection.selectionInterrupted = nil;
         [self interruptSnap];
         [self stopTranslation];
         [_cropTask cancel]; _cropTask = nil; _beforeDrag = nil;
+        [_previewTask cancel]; _previewTask = nil;
         _dragFeedback = nil;
         [_fullTask cancel]; _fullTask = nil;
         [_dragScroll invalidate]; _dragScroll = nil; _dragging = NO;

@@ -18,8 +18,19 @@ static NSString *SSAppleResult(id value, NSUInteger depth) {
     if (!value || depth > 4) return nil;
     if ([value isKindOfClass:NSString.class]) return value;
     if ([value isKindOfClass:NSAttributedString.class]) return [value string];
-    if ([value isKindOfClass:NSArray.class]) return SSAppleResult([value firstObject],depth+1);
-    for (NSString *key in @[@"translations",@"translatedText",@"translatedString",@"translation",@"attributedText",@"text"]) {
+    if ([value isKindOfClass:NSArray.class]) {
+        for (id entry in value) {
+            NSString *candidate = SSAppleResult(entry,depth+1);
+            if (candidate.length) return candidate;
+        }
+        return nil;
+    }
+    for (NSString *key in @[@"translations",@"translatedText",@"translatedString",@"translation",@"attributedText",@"text",@"paragraphs"]) {
+        if ([value isKindOfClass:NSDictionary.class]) {
+            NSString *nested = SSAppleResult(value[key], depth+1);
+            if (nested.length) return nested;
+            continue;
+        }
         if (![value respondsToSelector:NSSelectorFromString(key)]) continue;
         NSString *s = SSAppleResult([value valueForKey:key],depth+1);
         if (s.length) return s;
@@ -47,13 +58,13 @@ static NSString *SSAppleResult(id value, NSUInteger depth) {
     SSOnlineReply callback = _reply;
     if (!callback) return;
     [self cancel];
-    if (SSCurrentEngine() != SSEngineApple) { callback(nil,@"翻译引擎已更改，请重试。"); return; }
+    if (!SSTranslationEnabled()) { callback(nil,@"翻译引擎已更改，请重试。"); return; }
     callback(value,message);
 }
 - (void)sendText:(NSString *)text chinese:(BOOL)chinese {
     if (!_reply || _started) return;
     _started = YES;
-    if (SSCurrentEngine() != SSEngineApple || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !UIApplication.sharedApplication.protectedDataAvailable) {
+    if (!SSTranslationEnabled() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !UIApplication.sharedApplication.protectedDataAvailable) {
         [self finish:nil error:@"当前无法发送，请返回前台重试。"]; return;
     }
     NSString *unsupported = @"此系统无法确认 iOS 在线模式，请选择其他翻译引擎。";
@@ -103,7 +114,7 @@ static NSString *SSAppleResult(id value, NSUInteger depth) {
 - (void)startText:(NSString *)text toChinese:(BOOL)chinese reply:(SSOnlineReply)reply {
     // One instance per operation. Cancellation and result delivery run on the main queue.
     if (!reply) return;
-    if (_reply || _started || !text.length || SSCurrentEngine() != SSEngineApple) {
+    if (_reply || _started || !text.length || !SSTranslationEnabled()) {
         reply(nil,@"请求已失效，请重新发起翻译。"); return;
     }
     _reply = [reply copy];

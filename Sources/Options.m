@@ -19,6 +19,7 @@ static void Reload(void) {
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
                @"translationButtons":read(@"translationButtons") ?: @YES,
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
+               @"copyAfterDrag":@(CFPreferencesGetAppBooleanValue(CFSTR("copyAfterDrag"),domain,NULL)),
                @"autoSearch":@([read(@"autoSearch") ?: @NO boolValue]),
                @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
                @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];

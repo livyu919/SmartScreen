@@ -258,7 +258,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
         if (!value) value = @"";
         if (![value isKindOfClass:NSString.class]) return;
     } else {
-        if (![@[@"enabled", @"floating", @"haptic", @"onlineTranslation", @"translationButtons", @"dragHaptic", @"autoSearch"] containsObject:key]) return;
+        if (![@[@"enabled", @"floating", @"haptic", @"onlineTranslation", @"instantTranslation", @"translationButtons", @"dragHaptic", @"copyAfterDrag", @"autoSearch"] containsObject:key]) return;
         if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
         value = @([value boolValue]);
     }

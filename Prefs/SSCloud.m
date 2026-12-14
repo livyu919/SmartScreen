@@ -86,7 +86,7 @@ NSURLSessionDataTask *SSCloudStart(NSInteger provider, NSString *text, BOOL chin
         dispatch_async(dispatch_get_main_queue(), ^{ finish(result, error); });
     };
     NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    if (provider < 0 || provider > 2 || SSCurrentEngine() != provider+1) {
+    if (provider < 0 || provider > 2 || !SSTranslationEnabled()) {
         done(nil, @"不支持此翻译服务。");
         return nil;
     }
@@ -183,9 +183,10 @@ NSURLSessionDataTask *SSCloudStart(NSInteger provider, NSString *text, BOOL chin
         }
         done(result, nil);
     }];
-    if (SSCurrentEngine() != provider+1 || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !UIApplication.sharedApplication.protectedDataAvailable) {
-        [task cancel]; [session invalidateAndCancel]; return nil;
+    if (!SSTranslationEnabled() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !UIApplication.sharedApplication.protectedDataAvailable) {
+        [session invalidateAndCancel]; return task;
     }
+    if (!task) { [session invalidateAndCancel]; done(nil,@"网络请求创建失败。"); return nil; }
     [task resume];
     [session finishTasksAndInvalidate];
     return task;
