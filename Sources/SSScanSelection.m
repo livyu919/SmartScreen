@@ -59,7 +59,7 @@
     NSArray<SS17ScanLine *> *_rows;
     UIImage *_page;
     UIView *_menu;
-    BOOL _active, _more, _tracking, _moving, _handleDrag, _startedOnLine;
+    BOOL _active, _tracking, _moving, _handleDrag, _startedOnLine;
     BOOL _previousActive;
     SSSpan _span, _previous;
     SSMark _anchor, _movingMark;
@@ -85,7 +85,7 @@
 }
 - (void)clearSelection {
     if (self.selectionInterrupted) self.selectionInterrupted();
-    _pressTicket++; _active = _tracking = _moving = _more = NO;
+    _pressTicket++; _active = _tracking = _moving = NO;
     self.edgeAccessory.alpha = 1;
     _feedback = nil;
     [_menu removeFromSuperview]; _menu = nil;
@@ -212,7 +212,7 @@
     [self setNeedsDisplay];
 }
 - (void)beginAdjusting {
-    _active = _moving = YES; _more = NO;
+    _active = _moving = YES;
     self.edgeAccessory.alpha = 0;
     [_menu removeFromSuperview]; _menu = nil;
     NSDictionary *settings = SSOptions();
@@ -271,7 +271,7 @@
         NSUInteger i = _anchor.row;
         _span = SSBetween((SSMark){i,0},(SSMark){i,_rows[i].count-1});
     }
-    _feedback = nil; _active = YES; _moving = _more = NO;
+    _feedback = nil; _active = YES; _moving = NO;
     [self setNeedsDisplay]; [self showMenu];
     if (moved && self.dragCommitted) {
         self.dragCommitted(self.selectedText);
@@ -296,9 +296,6 @@
         [self setNeedsDisplay]; [self setNeedsLayout];
         return;
     }
-    if (action == SS17TextMore || action == SS17TextBack) {
-        _more = action == SS17TextMore; [self showMenu]; return;
-    }
     NSString *text = self.selectedText;
     if (text.length && self.onCommand) self.onCommand(action,text,button);
 }
@@ -309,9 +306,8 @@
     _menu.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     _menu.layer.cornerRadius = 13; _menu.layer.cornerCurve = kCACornerCurveContinuous;
     _menu.layer.shadowRadius = 12; _menu.layer.shadowOpacity = .20; _menu.layer.shadowOffset = CGSizeMake(0,3);
-    NSArray *titles = @[@"选词搜索",@"搜索解释",@"复制",@"全选",@"翻译",@"更多",@"分享",@"百科",@"返回"];
-    NSArray *actions = _more ? @[@(SS17TextShare),@(SS17TextEncyclopedia),@(SS17TextBack)] :
-        @[@(SS17TextSearch),@(SS17TextExplain),@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextMore)];
+    NSArray *titles = @[@"选词搜索",@"搜索解释",@"复制",@"全选",@"翻译",@"百科",@"网页"];
+    NSArray *actions = @[@(SS17TextSearch),@(SS17TextExplain),@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
     for (NSNumber *key in actions) {
         NSInteger action = key.integerValue;
         if (action == SS17TextTranslate && !_allowsTranslation) continue;
@@ -320,17 +316,8 @@
         button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         button.titleLabel.minimumScaleFactor = .68; button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.accessibilityLabel = titles[action];
-        if (action == SS17TextMore) {
-            [button setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
-            button.imageView.transform = CGAffineTransformMakeRotation(M_PI_2);
-        } else {
-            [button setTitle:titles[action] forState:UIControlStateNormal];
-            if (_more) {
-                NSString *icon = action == SS17TextShare ? @"square.and.arrow.up" : (action == SS17TextEncyclopedia ? @"book.closed" : @"arrow.left");
-                [button setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
-                [button setTitle:[@"  " stringByAppendingString:titles[action]] forState:UIControlStateNormal];
-            }
-        }
+        [button setTitle:titles[action] forState:UIControlStateNormal];
+        if (action == SS17TextWeb) button.accessibilityHint = @"在默认浏览器打开网址或搜索选文";
         [button addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(invoke:) forControlEvents:UIControlEventTouchUpInside];
         if (_menu.subviews.count) {
@@ -350,18 +337,18 @@
     CGFloat top = insets.top+6, bottom = self.bounds.size.height-insets.bottom-58;
     CGRect first = [self selectedRect:_span.start.row], last = [self selectedRect:_span.end.row];
     NSUInteger n = _menu.subviews.count;
-    CGFloat w = MIN(MAX(1,right-left),_more ? 118 : n*56+10);
-    CGFloat h = _more ? 44*n : 44;
-    CGFloat cx = _more ? CGRectGetMaxX(first)-w*.5 : CGRectGetMidX(CGRectUnion(first,last));
+    CGFloat w = MIN(MAX(1,right-left),n*50+40);
+    CGFloat h = 44;
+    CGFloat cx = CGRectGetMidX(CGRectUnion(first,last));
     CGFloat y = SSMenuY(CGRectGetMinY(first),CGRectGetMaxY(last),h,top,bottom);
     _menu.frame = CGRectMake(SSBound(cx-w*.5,left,right-w),y,w,h);
-    CGFloat x = 0, unit = w/MAX(1,n);
+    CGFloat x = 0, unit = w/(n + 0.8);
     for (NSUInteger i=0; i<n; i++) {
         UIView *button = _menu.subviews[i];
-        CGFloat width = i == 0 ? unit+10 : (i+1 == n ? unit-10 : unit);
-        button.frame = _more ? CGRectMake(0,44*i,w,44) : CGRectMake(x,0,width,h);
+        CGFloat width = i < 2 ? unit*1.4 : unit;
+        button.frame = CGRectMake(x,0,width,h);
         CGFloat pixel = 1.0/MAX(1,self.traitCollection.displayScale);
-        [button viewWithTag:750].frame = _more ? CGRectMake(10,0,w-20,pixel) : CGRectMake(0,14,pixel,h-28);
+        [button viewWithTag:750].frame = CGRectMake(0,14,pixel,h-28);
         x += width;
     }
 }

@@ -1442,13 +1442,34 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)confirmInlineSearch:(SS17TextCommand)action text:(NSString *)text {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!term.length) { [self showNotice:@"请选择文字" success:NO]; return; }
-    BOOL encyclopedia = action == SS17TextEncyclopedia;
     BOOL explain = action == SS17TextExplain;
-    NSString *query = encyclopedia ? [@"site:baike.baidu.com " stringByAppendingString:term] :
-        (explain ? [term stringByAppendingString:@" 是什么意思"] : term);
+    NSString *query = explain ? [term stringByAppendingString:@" 是什么意思"] : term;
     NSURL *url = SSBrowserSearchURL(query);
     if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    [self openSearchSheet:url title:encyclopedia ? @"百科" : (explain ? @"搜索解释" : @"选词搜索")];
+    [self openSearchSheet:url title:explain ? @"搜索解释" : @"选词搜索"];
+}
+- (void)openSelectedWeb:(NSString *)text {
+    NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (![self canUseOCR] || !term.length) return;
+    NSURL *url = SSBrowserSearchURL(term);
+    if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
+    NSDataDetector *detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
+    NSRange range = NSMakeRange(0,term.length);
+    NSTextCheckingResult *match = [detector firstMatchInString:term options:0 range:range];
+    if (match && NSEqualRanges(match.range,range)) {
+        NSURLComponents *parts = [NSURLComponents componentsWithURL:match.URL resolvingAgainstBaseURL:NO];
+        if (!parts.host.length || parts.user || parts.password || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString]) {
+            [self showNotice:@"仅支持普通网页地址" success:NO]; return;
+        }
+        if (![term.lowercaseString hasPrefix:@"http://"]) parts.scheme = @"https";
+        if (!parts.URL) { [self showNotice:@"网址无效" success:NO]; return; }
+        url = parts.URL;
+    }
+    __weak typeof(self) weak = self;
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
+        if (opened) [weak removeFromSuperview];
+        else [weak showNotice:@"无法打开网页" success:NO];
+    }];
 }
 - (void)openSearchSheet:(NSURL *)url title:(NSString *)title {
     if (![self canUseOCR] || !url || _sheetView) return;
@@ -1501,9 +1522,17 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         case SS17TextTranslate:
             [self chooseTranslation:text];
             break;
-        case SS17TextShare: [self shareItem:text fromButton:button]; break;
+        case SS17TextEncyclopedia: {
+            NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!term.length) return;
+            NSURL *url = SSBrowserSearchURL([@"site:baike.baidu.com " stringByAppendingString:term]);
+            if (url) [self openSearchSheet:url title:@"百科"];
+            else [self showNotice:@"选文过长，请缩小范围" success:NO];
+            break;
+        }
+        case SS17TextWeb: [self openSelectedWeb:text]; break;
         case SS17TextExplain:
-        case SS17TextSearch: case SS17TextEncyclopedia: [self confirmInlineSearch:action text:text]; break;
+        case SS17TextSearch: [self confirmInlineSearch:action text:text]; break;
         default: break;
     }
 }
