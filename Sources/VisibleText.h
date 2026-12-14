@@ -83,6 +83,12 @@ static NSString *SSArticleScript(void) {
     // Pass the visible intersection down the tree, not the entire text node's bounds.
     @"function clip(e,s,[l,t,r,b]){if(s.overflowX==='visible'&&s.overflowY==='visible')return [l,t,r,b];const q=e.getBoundingClientRect();"
     @"if(s.overflowX!=='visible'){l=Math.max(l,q.left);r=Math.min(r,q.right)}if(s.overflowY!=='visible'){t=Math.max(t,q.top);b=Math.min(b,q.bottom)}return l<r&&t<b?[l,t,r,b]:null}"
+    // Only draw readable, fully exposed elements. Never fetch resources or snapshot the page.
+    @"if(qrOnly){const sheet=d.createElement('canvas');sheet.width=1280;sheet.height=1920;const ctx=sheet.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1280,1920);let k=0,blocked=false;"
+    @"for(const e of d.querySelectorAll('img,canvas')){if(k>=6||++visited>3000)break;const r=e.getBoundingClientRect();if(Math.min(r.width,r.height)<40||r.left<L||r.top<T||r.right>R||r.bottom>B)continue;"
+    @"let ok=true;for(let p=e;p;p=p.parentElement){if(!safe(p)){ok=false;break}}if(!ok)continue;for(const x of [.05,.5,.95])for(const y of [.05,.5,.95])if(d.elementFromPoint(r.left+r.width*x,r.top+r.height*y)!==e)ok=false;if(!ok)continue;"
+    @"const w=e.naturalWidth??e.width,h=e.naturalHeight??e.height;if(!w||!h)continue;const scale=608/Math.max(w,h),tile=d.createElement('canvas');tile.width=640;tile.height=640;const g=tile.getContext('2d');try{g.drawImage(e,(640-w*scale)/2,(640-h*scale)/2,w*scale,h*scale);g.getImageData(0,0,1,1);ctx.drawImage(tile,k%2*640,Math.floor(k/2)*640);k++}catch(err){blocked=true}}"
+    @"return k?sheet.toDataURL('image/jpeg',.95).split(',')[1]:(blocked?'blocked':'')}"
     @"function article(e,parent,depth){if(depth>80||count>=30000||++visited>30000)return;"
     @"if(e.childElementCount===0&&e.tagName!=='BR'){const q=e.getBoundingClientRect();if(q.height>0&&(q.bottom<=parent[1]||q.top>=parent[3]))return}"
     @"if(++nodes>9000||!safe(e))return;const s=getComputedStyle(e),box=clip(e,s,parent);if(!box)return;"
@@ -94,8 +100,8 @@ static NSString *SSArticleScript(void) {
     @"if(z-a>48){range.setStart(n,a);range.setEnd(n,z);const q=range.getBoundingClientRect();"
     @"if(q.bottom<=top||q.top>=bottom||q.right<=left||q.left>=right)return;"
     @"const mid=Math.floor((a+z)/2);read(a,mid);read(mid,z);return;}"
-    @"for(let i=a;i<z&&count<limit;i++){range.setStart(n,i);range.setEnd(n,i+1);const r=range.getBoundingClientRect();"
-    @"if(r.width>0&&r.height>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&d.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===e){const c=n.substringData(i,1);line+=c;count++;let a=rows[rows.length-1];if(!a||Math.abs(a.y-r.top)>r.height*.3||Math.abs(a.r-r.left)>r.height*.6){a={s:'',x:r.left,y:r.top,r:r.left,h:r.height,ends:[]};rows.push(a)}a.s+=c;a.r=Math.max(a.r,r.right);a.ends.push(a.r);}"
+    @"for(let i=a;i<z&&count<limit;i++){if(i&&n.data.codePointAt(i-1)>65535)continue;range.setStart(n,i);range.setEnd(n,i+(n.data.codePointAt(i)>65535?2:1));const r=range.getBoundingClientRect();"
+    @"if(r.width>0&&r.height>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&d.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===e){const len=n.data.codePointAt(i)>65535?2:1,c=n.substringData(i,len);line+=c;count++;let a=rows[rows.length-1];if(!a||Math.abs(a.y-r.top)>r.height*.3||Math.abs(a.r-r.left)>r.height*.6){a={s:'',x:r.left,y:r.top,r:r.left,h:r.height,ends:[]};rows.push(a)}a.s+=c;a.r=Math.max(a.r,r.right);a.ends.push(a.r);if(len===2)a.ends.push(a.r);}"
     @"else if(line&&!line.endsWith(' '))line+=' ';}}"
     @"read(0,n.length);return line}"
     @"article(start,bounds,0);return {text:out.join('').replace(/ *\\n[ \\n]*/g,'\\n').trim(),rows:rows.filter(a=>a.s.trim()).map(a=>[a.s,(a.x-vp.offsetLeft)/vp.width,(a.y-vp.offsetTop)/vp.height,(a.r-a.x)/vp.width,a.h/vp.height,a.ends.map(x=>(x-a.x)/(a.r-a.x))])}})()";

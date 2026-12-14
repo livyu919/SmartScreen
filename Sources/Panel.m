@@ -850,7 +850,13 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         [self toggleAll];
         return;
     }
+    if (_webQR && !_qrSource) { [_qrTask cancel]; _qrTask = nil; _webQR(); return; }
     [self detectQRInImage:_qrSource];
+}
+- (void)receiveWebQR:(UIImage *)image error:(NSString *)error {
+    if (!self.window || ![self canUseOCR] || _photoLayer || _sheetView) return;
+    if (error) [self showNotice:error success:NO];
+    else [self detectQRInImage:image];
 }
 - (void)detectQRInImage:(UIImage *)image {
     if (![self canUseOCR]) return;
@@ -884,7 +890,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 }
 - (void)presentScan:(UIImage *)screen region:(CGRect)region text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions {
-    if ((!screen && (CGRectIsNull(region) || !lines.count)) || ![self canUseOCR]) { [self removeFromSuperview]; return; }
+    if ((!screen && (CGRectIsNull(region) || (!lines.count && !_webQR))) || ![self canUseOCR]) { [self removeFromSuperview]; return; }
     _pageText = text.copy; _pageCodes = codes.copy;
     BOOL partial = !CGRectIsNull(region);
     _qrSource = screen;
@@ -944,7 +950,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = .75;
     }
-    _quickBar = Row(!screen ? @[words] : (partial ? @[words,qrButton] : @[words,photo,qrButton])); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _quickBar = Row(partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1652,7 +1658,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         [navigation addObject:[UIAction actionWithTitle:@"图片" image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(__unused UIAction *a){ [weak previewCurrentPicture]; }]];
     }
     if (_visiblePage && !isCode) [navigation addObject:[UIAction actionWithTitle:@"框选图片" image:[UIImage systemImageNamed:@"crop"] identifier:nil handler:^(__unused UIAction *a){ [weak choosePicture]; }]];
-    if (!isCode && _qrSource) {
+    if (!isCode && (_qrSource || _webQR)) {
         [navigation addObject:[UIAction actionWithTitle:@"识别二维码" image:[UIImage systemImageNamed:@"qrcode.viewfinder"] identifier:nil handler:^(__unused UIAction *action){ [weak scanQR:nil]; }]];
     }
     if (codes.count) {

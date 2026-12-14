@@ -159,9 +159,13 @@
         if (CGRectIsEmpty(r)) continue;
         CGFloat dx = MAX(0, MAX(CGRectGetMinX(r)-point.x,point.x-CGRectGetMaxX(r)));
         CGFloat dy = MAX(0, MAX(CGRectGetMinY(r)-point.y,point.y-CGRectGetMaxY(r)));
-        if (!dragging && (dx > 6 || dy > 5)) continue;
+        if (!dragging && (dx > (_page ? 6 : 10) || dy > (_page ? 5 : 8))) continue;
         // Favor the current baseline when dragging through the ragged end of a line.
         CGFloat d = hypot(MIN(45,dx),dy*4) + .08*fabs(point.y-CGRectGetMidY(r));
+        if (!_page && dragging) {
+            d = hypot(MIN(22,dx),dy*5) + .25*fabs(point.y-CGRectGetMidY(r));
+            if (i == _movingMark.row && dy < 3) d -= 4;
+        }
         if (d < distance) { distance = d; best = i; }
     }
     if (best == NSNotFound) return (SSMark){NSNotFound,0};

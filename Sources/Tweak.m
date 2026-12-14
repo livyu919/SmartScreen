@@ -567,7 +567,8 @@ static UIPanGestureRecognizer *SSBallPan;
     });
     WKContentWorld *world = [(Class)NSClassFromString(@"WKContentWorld") worldWithName:@"com.user.smartscreen.visible"];
     CGRect clip = SSWebClip(web);
-    NSDictionary *args = @{@"cx":@(clip.origin.x),@"cy":@(clip.origin.y),@"cw":@(clip.size.width),@"ch":@(clip.size.height)};
+    CGFloat zoom = web.scrollView.zoomScale;
+    NSDictionary *args = @{@"qrOnly":@NO,@"cx":@(clip.origin.x),@"cy":@(clip.origin.y),@"cw":@(clip.size.width),@"ch":@(clip.size.height)};
     [web callAsyncJavaScript:[@"return " stringByAppendingString:SSArticleScript()] arguments:args inFrame:nil inContentWorld:world completionHandler:^(id value, NSError *error) {
         SS17Edge *edge = weak;
         if (edge.requests != job) return;
@@ -576,7 +577,7 @@ static UIPanGestureRecognizer *SSBallPan;
         UIWindow *w = edge.view;
         NSString *blocked = PageBlock(w,YES);
         if (blocked) { [edge hint:blocked]; return; }
-        if (web.window != w || SSMainWeb(w,edge.ball) != web || !CGRectEqualToRect(clip,SSWebClip(web)) || ![url isEqual:web.URL] || !CGRectEqualToRect(web.scrollView.bounds,viewport)) { [edge hint:@"页面已变化，请重试"]; return; }
+        if (web.scrollView.zoomScale != zoom || web.scrollView.zooming || web.window != w || SSMainWeb(w,edge.ball) != web || !CGRectEqualToRect(clip,SSWebClip(web)) || ![url isEqual:web.URL] || !CGRectEqualToRect(web.scrollView.bounds,viewport)) { [edge hint:@"页面已变化，请重试"]; return; }
         if (error) { [edge hint:@"网页脚本执行失败，请刷新页面后重试"]; return; }
         if ([value isKindOfClass:NSNumber.class]) { [edge hint:@"网页正文加载中，请稍后再点"]; return; }
         if (![value isKindOfClass:NSDictionary.class] && ![value isKindOfClass:NSString.class]) { [edge hint:@"网页处于输入状态或受保护"]; return; }
@@ -593,7 +594,29 @@ static UIPanGestureRecognizer *SSBallPan;
         [w addSubview:panel]; edge.panel = panel;
         NSString *text = article[@"text"] ?: @"";
         CGRect region = [web convertRect:UIEdgeInsetsInsetRect(web.bounds,web.scrollView.adjustedContentInset) toView:panel];
-        if (rows.count && !CGRectIsEmpty(region)) [panel presentScan:nil region:region text:text codes:@[] lines:rows pictures:@[] captions:@[]];
+        __weak SS17Panel *wp = panel;
+        __weak WKWebView *wv = web;
+        __block NSUInteger serial = 0;
+        BOOL (^current)(void) = ^BOOL{
+            SS17Panel *p = wp; WKWebView *v = wv; UIWindow *win = p.window;
+            if (!win || !v || v.window != win || PageBlock(win,YES) || ![v.URL isEqual:url] || !CGRectEqualToRect(viewport,v.scrollView.bounds) || v.scrollView.zoomScale != zoom || !CGRectEqualToRect(clip,SSWebClip(v))) return NO;
+            BOOL enabled = p.userInteractionEnabled;
+            @try { p.userInteractionEnabled = NO; return SSMainWeb(win,nil) == v; }
+            @finally { p.userInteractionEnabled = enabled; }
+        };
+        panel.webQR = ^{
+            NSUInteger ticket = ++serial;
+            if (!current()) { [wp receiveWebQR:nil error:@"页面已变化，请重新识屏"]; return; }
+            NSMutableDictionary *options = args.mutableCopy; options[@"qrOnly"] = @YES;
+            [wv callAsyncJavaScript:[@"return " stringByAppendingString:SSArticleScript()] arguments:options inFrame:nil inContentWorld:world completionHandler:^(id result, NSError *failure) {
+                if (ticket != serial || !wp.window) return;
+                if (!current() || failure || ![result isKindOfClass:NSString.class]) { [wp receiveWebQR:nil error:@"网页不可读取，请重新识屏"]; return; }
+                NSString *encoded = result;
+                UIImage *image = encoded.length && encoded.length < 6000000 ? [UIImage imageWithData:[[NSData alloc] initWithBase64EncodedString:encoded options:0]] : nil;
+                [wp receiveWebQR:image error:image ? nil : ([encoded isEqual:@"blocked"] ? @"网页限制读取，请打开原图识别" : @"未找到可识别的图片")];
+            }];
+        };
+        if (!CGRectIsEmpty(region)) [panel presentScan:nil region:region text:text codes:@[] lines:rows pictures:@[] captions:@[]];
         else [panel display:text codes:@[]];
     }];
 }
