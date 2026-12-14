@@ -9,6 +9,7 @@
 - (void)closeSearchConfirmation {
     if (!_sheetView) return;
     [_sheetView removeFromSuperview]; _sheetView = nil;
+    if (_closeAfterSearch) { _closeAfterSearch = NO; [self removeFromSuperview]; return; }
     _stack.hidden = NO;
     if (_returnToScanSelection) {
         _returnToScanSelection = NO;

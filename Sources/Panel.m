@@ -104,7 +104,7 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     UISelectionFeedbackGenerator *_dragFeedback;
     CFTimeInterval _lastDragFeedback;
     UIStackView *_copyBar;
-    BOOL _openingSearch;
+    BOOL _openingSearch, _closeAfterSearch;
     NSUInteger _dragEnd;
     CADisplayLink *_dragScroll;
     NSArray<UIImage *> *_pictures;
@@ -430,7 +430,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     NSURL *search = SSBrowserSearchURL(s);
-    if (search) [items addObject:[self external:@"百度搜索" url:search detail:@"将所选文字发送至百度搜索？"]];
+    if (search) [items addObject:[UIAction actionWithTitle:@"选词搜索" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel chooseBrowser:search title:@"选词搜索"]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
     _actions.enabled = items.count > 0;
     if (!s.length) return;
@@ -1402,16 +1402,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     return [super pointInside:point withEvent:event];
 }
 - (void)openCopiedSearch:(NSURL *)url {
-    if (!url || _openingSearch || ![self canUseOCR]) return;
-    _openingSearch = YES;
-    __weak typeof(self) weak = self;
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened){
-        SS17Panel *panel = weak;
-        if (!panel || !panel.superview) return;
-        panel->_openingSearch = NO;
-        if (opened || ![panel canUseOCR]) [panel removeFromSuperview];
-        else [panel presentCopyBar:nil message:@"已复制，无法打开浏览器"];
-    }];
+    [self chooseBrowser:url title:@"选词搜索"];
 }
 - (void)presentCopyBar:(NSURL *)url message:(NSString *)message {
     [_copyBar removeFromSuperview];
@@ -1421,7 +1412,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     status.numberOfLines = 2; status.adjustsFontSizeToFitWidth = YES;
     NSMutableArray *items = [NSMutableArray arrayWithObject:status];
     if (url) {
-        UIButton *search = Button(@"浏览器搜索 · 百度", ^{ [weak openCopiedSearch:url]; });
+        UIButton *search = Button(@"选词搜索", ^{ [weak openCopiedSearch:url]; });
         [search setImage:[UIImage systemImageNamed:@"magnifyingglass"] forState:UIControlStateNormal];
         [items addObject:search];
     }
@@ -1452,31 +1443,38 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     BOOL encyclopedia = action == SS17TextEncyclopedia;
     BOOL explain = action == SS17TextExplain;
     NSString *query = encyclopedia ? [@"site:baike.baidu.com " stringByAppendingString:term] :
-        (explain ? [@"请解释下面这段文字的意思。\n" stringByAppendingString:term] : term);
+        (explain ? [term stringByAppendingString:@" 是什么意思"] : term);
     NSURL *url = SSBrowserSearchURL(query);
     if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    if (!encyclopedia) {
-        NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-        components.host = @"wenxin.baidu.com"; components.path = @"/search";
-        NSString *encoded = components.percentEncodedQuery;
-        if (![encoded hasPrefix:@"wd="]) return;
-        components.percentEncodedQuery = [@"word=" stringByAppendingString:[encoded substringFromIndex:3]];
-        url = components.URL;
+    [self chooseBrowser:url title:encyclopedia ? @"百科" : (explain ? @"搜索解释" : @"选词搜索")];
+}
+- (void)chooseBrowser:(NSURL *)url title:(NSString *)title {
+    if (![self canUseOCR] || !url || _openingSearch || _sheetView) return;
+    if (_copyBar) {
+        [_copyBar removeFromSuperview]; _copyBar = nil;
+        _closeAfterSearch = YES;
+        _surface.hidden = NO;
+        self.accessibilityViewIsModal = YES;
     }
-    if (!url) { [self showNotice:@"无法创建搜索链接" success:NO]; return; }
-    NSString *title = encyclopedia ? @"百科" : (explain ? @"联网解释" : @"AI 搜索");
-    NSString *detail = encyclopedia ? @"将在浏览器中使用百度搜索下方文字，查找百度百科词条。" :
-        (explain ? @"系统词典没有匹配的释义。可将下方文字发给百度文心，请它解释。" : @"将在浏览器中把下方文字交给百度文心搜索。只发送选文，不发送截图。");
-    UIStackView *list = [self searchConfirmationPage:title];
-    UILabel *note = Label(detail); note.textColor = UIColor.secondaryLabelColor;
+    UIStackView *list = [self searchConfirmationPage:[title stringByAppendingString:@" · 选择浏览器"]];
+    NSString *query = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems.firstObject.value;
+    UILabel *note = Label([@"选择浏览器后，将使用百度网页搜索以下内容：\n" stringByAppendingString:query ?: @""]); note.textColor = UIColor.secondaryLabelColor;
     [list addArrangedSubview:note];
     __weak typeof(self) weak = self;
     __weak UIStackView *ticket = list;
-    [list addArrangedSubview:Button(@"确认并打开浏览器", ^{
+    NSArray *names = @[@"系统默认浏览器", @"Chrome", @"Edge", @"Firefox"];
+    NSString *address = url.absoluteString;
+    NSString *encoded = [address stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+    NSArray *targets = @[url, [NSURL URLWithString:[@"googlechromes" stringByAppendingString:[address substringFromIndex:5]]],
+        [NSURL URLWithString:[@"microsoft-edge" stringByAppendingString:[address substringFromIndex:5]]],
+        [NSURL URLWithString:[@"firefox://open-url?url=" stringByAppendingString:encoded]]];
+    [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, __unused BOOL *stop) {
+    NSURL *destination = targets[index];
+    [list addArrangedSubview:Button(name, ^{
         SS17Panel *panel = weak;
         if (![panel canUseOCR] || !panel->_sheetView || ![ticket isDescendantOfView:panel->_sheetView] || panel->_openingSearch) return;
         panel->_openingSearch = YES;
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
+        [UIApplication.sharedApplication openURL:destination options:@{} completionHandler:^(BOOL opened) {
             SS17Panel *owner = weak;
             if (!owner) return;
             owner->_openingSearch = NO;
@@ -1484,7 +1482,8 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
             else if (owner->_sheetView && [ticket isDescendantOfView:owner->_sheetView]) [owner showNotice:@"无法打开浏览器" success:NO];
         }];
     })];
-    [list addArrangedSubview:Label(term)];
+    }];
+    [list addArrangedSubview:Label(@"第三方浏览器需已安装。无法打开时请改选其他浏览器。")];
 }
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button {
     if (![self canUseOCR] || !text.length || _copyBar || _photoLayer || _sheetView || !_surface.hidden ||
@@ -1495,18 +1494,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
             [self chooseTranslation:text];
             break;
         case SS17TextShare: [self shareItem:text fromButton:button]; break;
-        case SS17TextExplain: {
-            NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (term.length && term.length <= 100 && [UIReferenceLibraryViewController dictionaryHasDefinitionForTerm:term]) {
-                UIViewController *vc = self.window.rootViewController;
-                while (vc.presentedViewController) vc = vc.presentedViewController;
-                if (!vc || vc.viewIfLoaded.window != self.window || vc.isBeingDismissed || vc.isBeingPresented) return;
-                UIReferenceLibraryViewController *dictionary = [[UIReferenceLibraryViewController alloc] initWithTerm:term];
-                [self removeFromSuperview];
-                [vc presentViewController:dictionary animated:YES completion:nil];
-            } else [self confirmInlineSearch:action text:text];
-            break;
-        }
+        case SS17TextExplain:
         case SS17TextSearch: case SS17TextEncyclopedia: [self confirmInlineSearch:action text:text]; break;
         default: break;
     }

@@ -309,7 +309,7 @@
     _menu.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     _menu.layer.cornerRadius = 13; _menu.layer.cornerCurve = kCACornerCurveContinuous;
     _menu.layer.shadowRadius = 12; _menu.layer.shadowOpacity = .20; _menu.layer.shadowOffset = CGSizeMake(0,3);
-    NSArray *titles = @[@"AI 搜索",@"解释",@"复制",@"全选",@"翻译",@"更多",@"分享",@"百科",@"返回"];
+    NSArray *titles = @[@"选词搜索",@"搜索解释",@"复制",@"全选",@"翻译",@"更多",@"分享",@"百科",@"返回"];
     NSArray *actions = _more ? @[@(SS17TextShare),@(SS17TextEncyclopedia),@(SS17TextBack)] :
         @[@(SS17TextSearch),@(SS17TextExplain),@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextMore)];
     for (NSNumber *key in actions) {
