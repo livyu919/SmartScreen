@@ -1,4 +1,5 @@
 #import "Vault.h"
+#import "../Shared/SSProvider.h"
 #import <xpc/xpc.h>
 #import <mach/message.h>
 #import <dlfcn.h>
@@ -115,8 +116,7 @@ static void SSAccept(xpc_connection_t peer) {
         if (status) { respond(SSStatus(config)); return; }
         if (save) { respond(SSSave(body,config)); return; }
         NSString *engine = body[@"engine"], *text = body[@"text"];
-        CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID));
-        id selected = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("translationProvider"), CFSTR(APELIN_PACKAGE_ID)));
+        id selected = SSSharedProvider();
         if (![engine isKindOfClass:NSString.class] || ![engine isEqual:selected] || ![SSFields()[engine] count] || !SSStringFits(text,5000) || !text.length) { respond(SSError(@"默认引擎已更改或翻译文本无效")); return; }
         if (busy || jobs >= 4) { respond(SSError(@"翻译服务繁忙")); return; }
         NSMutableDictionary *credentials = [@{@"TranslateEngine":engine} mutableCopy];

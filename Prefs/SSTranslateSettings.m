@@ -1,5 +1,6 @@
 #import "SSTranslateSettings.h"
 #import <notify.h>
+#import "../Shared/SSProvider.h"
 #import "../Shared/SSBroker.h"
 
 static NSArray *SSTNames(void) { return @[@"Apple 原生翻译", @"百度翻译", @"有道翻译", @"DeepL"]; }
@@ -24,7 +25,8 @@ static NSArray *SSTLabels(NSInteger index) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    id saved = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("translationProvider"), CFSTR(APELIN_PACKAGE_ID)));
+    id saved = SSSharedProvider() ?: @"apple";
+    SSWriteProvider(saved);
     NSUInteger index = [SSTIDs() indexOfObject:saved ?: @"apple"];
     self.activeEngine = self.selectedEngine = index == NSNotFound ? 0 : index;
     self.title = @"默认翻译引擎";
@@ -34,13 +36,14 @@ static NSArray *SSTLabels(NSInteger index) {
     if (self.activeEngine) [self refreshSettings];
 }
 - (void)setDefaultIndex:(NSInteger)index {
-    CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)SSTIDs()[index], CFSTR(APELIN_PACKAGE_ID));
-    if (!CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) {
+    if (!SSWriteProvider(SSTIDs()[index])) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"默认引擎保存失败，请重试。" message:nil preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
+    CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)SSTIDs()[index], CFSTR(APELIN_PACKAGE_ID));
+    CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID));
     self.activeEngine = self.selectedEngine = index;
     self.notice = nil;
     notify_post(APELIN_PACKAGE_ID "/changed");

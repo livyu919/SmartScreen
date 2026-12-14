@@ -1,4 +1,5 @@
 #import "SSCloudTranslate.h"
+#import "../Shared/SSProvider.h"
 #import "../Shared/SSBroker.h"
 
 
@@ -105,8 +106,7 @@ static BOOL SSCloudActive(UIWindow *w) {
     self.output.textColor = UIColor.secondaryLabelColor;
     self.output.text = @"正在翻译…";
     NSString *engineString = @[@"baidu", @"youdao", @"deepl"][self.engine];
-    CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
-    id provider = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("translationProvider"), domain));
+    id provider = SSSharedProvider();
     if (![engineString isEqual:provider]) {
         [self showError:@"默认引擎已更改，请重新打开翻译。"]; return;
     }
