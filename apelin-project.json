@@ -34,12 +34,16 @@
       "optimization": "0",
       "debugInfo": true,
       "defines": {
-        "DEBUG": "1"
+        "DEBUG": "1",
+        "SST_KEYCHAIN_GROUP": "\"com.user.smartscreen.translation\""
       }
     },
     "Release": {
       "optimization": "2",
-      "debugInfo": true
+      "debugInfo": true,
+      "defines": {
+        "SST_KEYCHAIN_GROUP": "\"com.user.smartscreen.translation\""
+      }
     }
   },
   "products": [
@@ -53,6 +57,7 @@
       "headerSearchPaths": [
         "Sources"
       ],
+      "entitlements": "SmartScreen.entitlements",
       "objcARC": true,
       "frameworks": [
         "Foundation",
@@ -84,6 +89,7 @@
         "Prefs/*.m",
         "Sources/SSCloudTranslate.m"
       ],
+      "entitlements": "SmartScreen.entitlements",
       "infoPlist": "Prefs/Info.plist",
       "resources": [
         "Prefs/Root.plist",

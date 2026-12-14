@@ -1,14 +1,11 @@
 #pragma once
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
-#ifndef SST_KEYCHAIN_GROUP
-#define SST_KEYCHAIN_GROUP nil
-#endif
 static inline NSMutableDictionary *SSTQuery(void) {
     NSMutableDictionary *q = [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService:@"com.livyu919.smartscreen.translation.v1",
         (__bridge id)kSecAttrAccount:@"preferences"} mutableCopy];
-    NSString *group = SST_KEYCHAIN_GROUP;
+    NSString *group = @SST_KEYCHAIN_GROUP;
     if (group.length) q[(__bridge id)kSecAttrAccessGroup] = group;
     return q;
 }
