@@ -205,6 +205,7 @@ static BOOL SSKeyboardOverlaps(UIWindow *w) {
 }
 
 #import "VisibleText.h"
+#import "SSChatCards.h"
 static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     NSDictionary *options = SSOptions();
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
@@ -767,6 +768,7 @@ static UIPanGestureRecognizer *SSBallPan;
     if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
+    NSArray *chatBoxes = target == w ? SSChatBoxes(w) : @[];
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
@@ -847,6 +849,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.panel = panel;
             [window addSubview:panel];
             edge.imageScanActive = NO;
+            if (success && chatBoxes.count) panel.chatCards = SSChatCards(chatBoxes,rows,size);
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
                 CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];

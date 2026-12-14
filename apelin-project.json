@@ -222,7 +222,7 @@
     },
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "0.8.5",
+    "version": "0.8.6",
     "description": "本机识屏、选词复制和按需在线翻译。",
     "icon": "https://raw.githubusercontent.com/livyu919/SmartScreen/main/apelin-icon.png",
     "author": "Liv",

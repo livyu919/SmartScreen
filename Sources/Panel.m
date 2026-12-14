@@ -947,7 +947,33 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = .75;
     }
-    _quickBar = Row(partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    NSArray *tools = partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton];
+    if (!partial && self.chatCards.count) {
+        NSMutableArray *actions = [NSMutableArray array];
+        for (NSArray<NSString *> *card in self.chatCards) {
+            NSString *body = card.lastObject;
+            NSString *title = [NSString stringWithFormat:@"%@ · %@",card.firstObject,[body componentsSeparatedByString:@"\n"].firstObject];
+            [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
+                SS17Panel *panel = weak;
+                if (![panel canUseOCR]) return;
+                [panel showText:body codes:@[] isCode:NO];
+                [panel toggleAll];
+            }]];
+        }
+        UIButton *cards = [UIButton buttonWithType:UIButtonTypeSystem];
+        cards.configuration = words.configuration.copy;
+        cards.menu = [UIMenu menuWithTitle:@"分享卡片 · 可见文字" children:actions];
+        cards.showsMenuAsPrimaryAction = YES;
+        tools = @[words,cards,photo,qrButton];
+        NSArray *labels = @[@"分词",@"卡片",@"图片",@"扫码"];
+        NSUInteger index = 0;
+        for (UIButton *tool in tools) {
+            UIButtonConfiguration *style = tool.configuration;
+            style.image = nil; style.title = labels[index++];
+            tool.configuration = style;
+        }
+    }
+    _quickBar = Row(tools); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
