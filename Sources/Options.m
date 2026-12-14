@@ -40,7 +40,7 @@ NSDictionary *SSOptions(void) {
         Reload();
         int token;
         notify_register_dispatch(APELIN_PACKAGE_ID "/changed", &token, dispatch_get_main_queue(), ^(__unused int t){ Reload(); });
-        for (NSString *event in @[UIApplicationDidBecomeActiveNotification, UISceneWillEnterForegroundNotification]) {
+        for (NSString *event in @[UIApplicationDidBecomeActiveNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ Reload(); }];
         }
     });

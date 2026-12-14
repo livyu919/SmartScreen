@@ -540,9 +540,12 @@ static UIPanGestureRecognizer *SSBallPan;
     } else if (changed && SSBallPan.state != UIGestureRecognizerStateBegan && SSBallPan.state != UIGestureRecognizerStateChanged) {
         [self dockRight:!_dockedLeft];
     }
-    SSStyleBall(_ball,p[@"ballStyle"],p[@"ballImage"],[p[@"ballTransparent"] boolValue]);
-    _ball.hidden = NO;
-    [w bringSubviewToFront:_ball];
+    [UIView performWithoutAnimation:^{
+        SSStyleBall(self.ball,p[@"ballStyle"],p[@"ballImage"],[p[@"ballTransparent"] boolValue]);
+        self.ball.hidden = NO;
+        [self.ball layoutIfNeeded];
+        if (w.subviews.lastObject != self.ball) [w bringSubviewToFront:self.ball];
+    }];
 }
 - (void)dockRight:(BOOL)right {
     UIWindow *w = self.view;
@@ -923,7 +926,8 @@ static void SSWindowLayout(UIWindow *w, SEL sel) {
     NSNumber *previous = objc_getAssociatedObject(w, &SSWindowLayoutStateKey);
     if (previous && previous.unsignedIntegerValue == state) {
         UIButton *ball = edge.ball;
-        if (ball && (ball.hidden || ball.superview != w) && !edge.imageScanActive && !edge.panel.superview &&
+        BOOL needsBall = !ball || ball.hidden || ball.superview != w;
+        if (needsBall && w.windowScene.keyWindow == w && !edge.imageScanActive && !edge.panel.superview &&
             !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && Active(w)) {
             [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(refreshButton) object:nil];
             [edge performSelector:@selector(refreshButton) withObject:nil afterDelay:0];
@@ -983,7 +987,7 @@ __attribute__((constructor)) static void TweakInitialize(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,
                                      UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,
-                                     UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification]) {
+                                     UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification, @"SS17RefreshButton"]) {
                 [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
                     static NSUInteger generation;
                     NSUInteger ticket = ++generation;
