@@ -57,6 +57,11 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
+@interface SS17ScannerWorkspace : NSObject
++ (instancetype)defaultWorkspace;
+- (BOOL)openApplicationWithBundleID:(NSString *)identifier;
+@end
+
 @interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
 - (void)chooseTranslation:(NSString *)text;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
@@ -414,7 +419,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (_sheetView) return;
     for (UICollectionViewCell *cell in _words.visibleCells) {
         NSIndexPath *path = [_words indexPathForCell:cell];
-        if (path && path.item < _ranges.count) [self paintCell:cell atIndex:path.item];
+        if (path && (NSUInteger)path.item < _ranges.count) [self paintCell:cell atIndex:path.item];
     }
     BOOL all = _ranges.count && _picked.count == _ranges.count;
     [_selectAll setTitle:all ? @"全不选" : @"全选" forState:UIControlStateNormal];
@@ -609,7 +614,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 }
 - (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)path {
     [view deselectItemAtIndexPath:path animated:NO];
-    if (view != _words || _dragging || _resizing || path.item >= _ranges.count) return;
+    if (view != _words || _dragging || _resizing || (NSUInteger)path.item >= _ranges.count) return;
     if ([_picked containsIndex:path.item]) [_picked removeIndex:path.item];
     else [_picked addIndex:path.item];
     [self refresh];
@@ -776,7 +781,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         [selection addIndexesInRange:self->_ranges[i].rangeValue];
     }];
     NSUInteger first = NSNotFound;
-    for (NSIndexPath *path in _words.indexPathsForVisibleItems) first = MIN(first,path.item);
+    for (NSIndexPath *path in _words.indexPathsForVisibleItems) first = MIN(first,(NSUInteger)path.item);
     NSUInteger anchor = first < _ranges.count ? _ranges[first].rangeValue.location : 0;
     _characters = !_characters;
     [self rebuildWordRanges:selection];
@@ -838,6 +843,23 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         });
     }];
 }
+- (void)scanQR:(NSString *)value {
+    if (![self canUseOCR]) return;
+    if (value.length) {
+        [self showText:value codes:@[] isCode:YES];
+        [self toggleAll];
+        return;
+    }
+    Class cls = NSClassFromString(@"LSApplicationWorkspace");
+    BOOL opened = NO;
+    @try {
+        SS17ScannerWorkspace *workspace = [cls respondsToSelector:@selector(defaultWorkspace)] ? [(id)cls defaultWorkspace] : nil;
+        if ([workspace respondsToSelector:@selector(openApplicationWithBundleID:)])
+            opened = [workspace openApplicationWithBundleID:@"com.apple.BarcodeScanner"];
+    } @catch (__unused NSException *exception) { opened = NO; }
+    if (opened) [self removeFromSuperview];
+    else [self showNotice:@"请从控制中心打开扫码器" success:NO];
+}
 - (void)presentScan:(UIImage *)screen text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions {
     if (!screen || ![self canUseOCR]) { [self removeFromSuperview]; return; }
@@ -883,17 +905,30 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         } else [panel showPageText];
     });
     UIButton *photo = Button(@"图片", ^{ [weak previewCurrentPicture]; });
-    for (UIButton *button in @[words,photo]) {
+    NSString *single = codes.count == 1 ? codes.firstObject : nil;
+    UIButton *qrButton = Button(codes.count ? @"二维码" : @"扫一扫", ^{ if (codes.count <= 1) [weak scanQR:single]; });
+    qrButton.accessibilityLabel = codes.count ? @"识别二维码" : @"打开系统扫码器";
+    if (codes.count > 1) {
+        NSMutableArray *choices = [NSMutableArray array];
+        for (NSString *code in codes) {
+            [choices addObject:[UIAction actionWithTitle:code image:nil identifier:nil handler:^(__unused UIAction *a){ [weak scanQR:code]; }]];
+        }
+        qrButton.menu = [UIMenu menuWithChildren:choices];
+        qrButton.showsMenuAsPrimaryAction = YES;
+    }
+    for (UIButton *button in @[words,photo,qrButton]) {
         UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
         cfg.title = button.currentTitle;
-        cfg.image = [UIImage systemImageNamed:button == words ? @"textformat" : @"photo.fill"];
+        cfg.image = [UIImage systemImageNamed:button == qrButton ? @"qrcode.viewfinder" : (button == words ? @"textformat" : @"photo.fill")];
         cfg.imagePadding = 6; cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
         cfg.baseForegroundColor = UIColor.labelColor;
         cfg.baseBackgroundColor = UIColor.systemBackgroundColor;
-        cfg.contentInsets = NSDirectionalEdgeInsetsMake(9,14,9,14);
+        cfg.contentInsets = NSDirectionalEdgeInsetsMake(9,8,9,8);
         button.configuration = cfg;
+        button.titleLabel.adjustsFontSizeToFitWidth = YES;
+        button.titleLabel.minimumScaleFactor = .75;
     }
-    _quickBar = Row(@[words,photo]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _quickBar = Row(@[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1605,11 +1640,14 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         [navigation addObject:[UIAction actionWithTitle:@"图片" image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(__unused UIAction *a){ [weak previewCurrentPicture]; }]];
     }
     if (_visiblePage && !isCode) [navigation addObject:[UIAction actionWithTitle:@"框选图片" image:[UIImage systemImageNamed:@"crop"] identifier:nil handler:^(__unused UIAction *a){ [weak choosePicture]; }]];
+    if (!isCode && !codes.count && !_pageCodes.count) {
+        [navigation addObject:[UIAction actionWithTitle:@"系统扫一扫" image:[UIImage systemImageNamed:@"qrcode.viewfinder"] identifier:nil handler:^(__unused UIAction *action){ [weak scanQR:nil]; }]];
+    }
     if (codes.count) {
         NSMutableArray *items = [NSMutableArray array];
         for (NSString *code in codes) {
             [items addObject:[UIAction actionWithTitle:code image:nil identifier:nil handler:^(__unused UIAction *a){
-                [weak showText:code codes:@[] isCode:YES]; [weak toggleAll];
+                [weak scanQR:code];
             }]];
         }
         [navigation addObject:[UIMenu menuWithTitle:@"二维码" image:[UIImage systemImageNamed:@"qrcode"] identifier:nil options:0 children:items]];

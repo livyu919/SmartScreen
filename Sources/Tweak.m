@@ -642,7 +642,7 @@ static UIPanGestureRecognizer *SSBallPan;
     ocr.recognitionLanguages = @[@"zh-Hans", @"en-US"];
     VNDetectBarcodesRequest *qr = [VNDetectBarcodesRequest new];
     qr.symbologies = @[VNBarcodeSymbologyQR];
-    NSArray *job = regions.count ? @[ocr,qr] : @[ocr]; _requests = job;
+    NSArray *job = @[ocr,qr]; _requests = job;
     __weak typeof(self) weak = self;
     __weak NSArray *pending = job;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
