@@ -57,7 +57,6 @@
       "headerSearchPaths": [
         "Sources"
       ],
-      "entitlements": "SmartScreen.entitlements",
       "objcARC": true,
       "frameworks": [
         "Foundation",
@@ -89,7 +88,6 @@
         "Prefs/*.m",
         "Sources/SSCloudTranslate.m"
       ],
-      "entitlements": "SmartScreen.entitlements",
       "infoPlist": "Prefs/Info.plist",
       "resources": [
         "Prefs/Root.plist",
@@ -114,6 +112,20 @@
           "component": "preferences"
         }
       ]
+    },
+    {
+      "id": "service",
+      "name": "smartscreentranslated",
+      "type": "executable",
+      "objcARC": true,
+      "frameworks": [
+        "Foundation",
+        "Security"
+      ],
+      "sources": [
+        "Service/*.m"
+      ],
+      "entitlements": "SmartScreen.entitlements"
     }
   ],
   "build": {
@@ -173,13 +185,43 @@
         "type": "sign",
         "product": "prefs",
         "identity": "adhoc"
+      },
+      {
+        "type": "compile",
+        "product": "service"
+      },
+      {
+        "type": "link",
+        "product": "service"
+      },
+      {
+        "type": "lipo",
+        "product": "service"
+      },
+      {
+        "type": "dsym",
+        "product": "service"
+      },
+      {
+        "type": "strip",
+        "style": "non-global",
+        "product": "service"
+      },
+      {
+        "type": "sign",
+        "product": "service",
+        "identity": "adhoc"
       }
     ]
   },
   "package": {
+    "maintainerScripts": {
+      "postinst": "Service/postinst",
+      "prerm": "Service/prerm"
+    },
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "0.6.1",
+    "version": "0.6.2",
     "description": "本机识屏、选词复制和按需在线翻译。",
     "icon": "https://raw.githubusercontent.com/livyu919/SmartScreen/main/apelin-icon.png",
     "author": "Liv",
@@ -189,6 +231,16 @@
       "preferenceloader"
     ],
     "layout": [
+      {
+        "path": "/usr/libexec/smartscreentranslated",
+        "product": "service"
+      },
+      {
+        "path": "/Library/LaunchDaemons/com.user.smartscreen.translate.plist",
+        "file": "Service/Daemon.plist",
+        "substitutePrefix": true,
+        "mode": "0644"
+      },
       {
         "path": "/Library/PreferenceBundles/SmartScreenPrefs.bundle",
         "product": "prefs"

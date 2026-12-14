@@ -1,4 +1,5 @@
 #import "SSTranslateSettings.h"
+#import "../Shared/SSBroker.h"
 
 static NSArray *SSTNames(void) { return @[@"Apple 原生翻译", @"百度翻译", @"有道翻译", @"DeepL"]; }
 static NSArray *SSTIDs(void) { return @[@"apple", @"baidu", @"youdao", @"deepl"]; }
@@ -14,12 +15,15 @@ static NSArray *SSTLabels(NSInteger index) {
 @property(nonatomic) NSInteger activeEngine;
 @property(nonatomic,copy) NSSet *configured;
 @property(nonatomic,copy) NSString *notice;
+@property(nonatomic,copy) dispatch_block_t cancelRequest;
+@property(nonatomic) NSUInteger requestGeneration;
 @end
 
 @implementation SSTranslateSettingsController
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.activeEngine = NSNotFound;
     self.title = @"翻译引擎";
     if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController)
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePanel)];
@@ -28,14 +32,47 @@ static NSArray *SSTLabels(NSInteger index) {
 }
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)refreshSettings {
-    OSStatus status;
-    NSDictionary *p = SSTRead(&status);
-    self.activeEngine = p ? [SSTIDs() indexOfObject:p[@"TranslateEngine"]] : NSNotFound;
-    self.selectedEngine = self.activeEngine == NSNotFound ? 0 : self.activeEngine;
-    self.notice = status ? [NSString stringWithFormat:@"无法读取钥匙串（%d），请检查访问组并刷新。", (int)status] : nil;
-    NSMutableSet *keys = [NSMutableSet set];
-    for (NSString *key in p) if ([p[key] isKindOfClass:NSString.class] && [p[key] length]) [keys addObject:key];
-    self.configured = keys;
+    [self sendRequest:@{@"op": @"status"}];
+}
+- (void)dealloc {
+    if (_cancelRequest) _cancelRequest();
+}
+- (void)sendRequest:(NSDictionary *)request {
+    NSUInteger generation = ++_requestGeneration;
+    if (_cancelRequest) _cancelRequest();
+    self.tableView.allowsSelection = NO;
+    self.navigationItem.rightBarButtonItem.enabled = [request[@"op"] isEqual:@"status"];
+    __weak typeof(self) weakSelf = self;
+    self.cancelRequest = SSCallBroker(request, ^(NSDictionary *reply) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SSTranslateSettingsController *controller = weakSelf;
+            if (!controller || generation != controller.requestGeneration) return;
+            controller.cancelRequest = nil;
+            controller.tableView.allowsSelection = YES;
+            controller.navigationItem.rightBarButtonItem.enabled = YES;
+            [controller applyReply:reply];
+        });
+    });
+}
+- (void)applyReply:(NSDictionary *)reply {
+    if (![reply isKindOfClass:NSDictionary.class]) reply = nil;
+    NSString *error = reply[@"error"];
+    NSString *engine = reply[@"TranslateEngine"];
+    NSUInteger index = engine ? [SSTIDs() indexOfObject:engine] : NSNotFound;
+    if (error || index == NSNotFound) {
+        self.notice = [error isKindOfClass:NSString.class] && error.length
+            ? [@"请求失败：" stringByAppendingString:error] : @"请求失败，请刷新重试。";
+    } else {
+        self.activeEngine = self.selectedEngine = index;
+        NSMutableSet *configured = [NSMutableSet set];
+        for (NSUInteger i = 1; i < SSTIDs().count; i++) {
+            for (NSString *key in SSTFields(i)) {
+                if ([reply[key] isEqual:@"已保存"]) [configured addObject:key];
+            }
+        }
+        self.configured = configured;
+        self.notice = nil;
+    }
     [self.tableView reloadData];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.selectedEngine ? 2 : 1; }
@@ -67,29 +104,15 @@ static NSArray *SSTLabels(NSInteger index) {
     return c;
 }
 - (void)commitEngine:(NSInteger)i values:(NSArray *)values remove:(BOOL)remove {
-    OSStatus status;
-    NSMutableDictionary *p = [SSTRead(&status) mutableCopy];
-    if (p) {
+    NSMutableDictionary *changes = [NSMutableDictionary dictionary];
+    if (!remove) {
         NSArray *keys = SSTFields(i);
-        if (remove) {
-            [p removeObjectsForKeys:keys];
-            if ([p[@"TranslateEngine"] isEqual:SSTIDs()[i]]) p[@"TranslateEngine"] = @"apple";
-        } else {
-            for (NSUInteger j=0; j<keys.count; j++) {
-                if ([values[j] length]) p[keys[j]] = values[j];
-                if (![p[keys[j]] isKindOfClass:NSString.class] || ![p[keys[j]] length]) {
-                    self.notice = [@"请填写 " stringByAppendingString:SSTLabels(i)[j]];
-                    [self.tableView reloadData]; return;
-                }
-            }
-            p[@"TranslateEngine"] = SSTIDs()[i];
+        for (NSUInteger j = 0; j < keys.count; j++) {
+            if ([values[j] length]) changes[keys[j]] = values[j];
         }
-        status = SSTSave(p);
     }
-    if (status) {
-        self.notice = [NSString stringWithFormat:@"钥匙串操作失败（%d），请检查访问组。", (int)status];
-        [self.tableView reloadData];
-    } else [self refreshSettings];
+    [self sendRequest:@{@"op": @"save", @"engine": SSTIDs()[i],
+                        @"values": [changes copy], @"remove": @(remove)}];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tableView deselectRowAtIndexPath:ip animated:YES];

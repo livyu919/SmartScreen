@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+label=com.user.smartscreen.translate
+if [ "${1:-}" = remove ]; then
+    for domain in system user/501 gui/501; do
+        launchctl bootout "$domain/${label:?}" 2>/dev/null || true
+    done
+fi

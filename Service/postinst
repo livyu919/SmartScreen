@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+label=com.user.smartscreen.translate
+for domain in system user/501 gui/501; do
+    launchctl bootout "$domain/${label:?}" 2>/dev/null || true
+done
+launchctl bootstrap system "@PREFIX@/Library/LaunchDaemons/${label:?}.plist"

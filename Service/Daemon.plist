@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>com.user.smartscreen.translate</string>
+<key>ProgramArguments</key><array><string>@PREFIX@/usr/libexec/smartscreentranslated</string></array>
+<key>Program</key><string>@PREFIX@/usr/libexec/smartscreentranslated</string>
+<key>UserName</key><string>mobile</string>
+<key>MachServices</key><dict><key>com.user.smartscreen.translate</key><true/></dict>
+</dict></plist>
