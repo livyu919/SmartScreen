@@ -10,6 +10,8 @@
 #import "SSKeys.h"
 #import "SSAppPicker.h"
 #import "../Sources/SSBallStyle.h"
+#import "../Sources/SSOnlineTranslation.h"
+#import "SSOnlineReview.h"
 
 static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
@@ -177,6 +179,14 @@ static NSData *SSBallThumbnail(NSURL *url) {
 @end
 
 @implementation SS17RootController
+- (void)openOnlineReview:(__unused PSSpecifier *)row {
+    if (self.presentedViewController || !SSOnlineWindow(self.viewIfLoaded.window)) return;
+    if (!SSTranslationEnabled()) { [self apiNotice:@"请先启用在线翻译并选择引擎。"]; return; }
+    SS17OnlineReviewController *review = [SS17OnlineReviewController new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:review];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:nav animated:YES completion:nil];
+}
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
     if (self.presentedViewController) return;
     self.ballRevision++;
@@ -234,6 +244,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
     NSString *key = [row propertyForKey:@"key"];
     id fallback = [row propertyForKey:@"default"];
     if (!key.length) return fallback;
+    if ([key isEqual:@"translationEngine"]) return @(SSConfiguredEngine());
     id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(APELIN_PACKAGE_ID)));
     if ([key isEqual:@"blocked"]) return [value isKindOfClass:NSString.class] ? value : fallback;
     if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) return @([value boolValue]);
@@ -241,11 +252,13 @@ static NSData *SSBallThumbnail(NSURL *url) {
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)row {
     NSString *key = [row propertyForKey:@"key"];
-    if ([key isEqual:@"blocked"]) {
+    if ([key isEqual:@"translationEngine"]) {
+        if (![@[@0,@1,@2,@3] containsObject:value]) return;
+    } else if ([key isEqual:@"blocked"]) {
         if (!value) value = @"";
         if (![value isKindOfClass:NSString.class]) return;
     } else {
-        if (![@[@"enabled", @"floating", @"haptic", @"translationButtons", @"dragHaptic", @"autoSearch"] containsObject:key]) return;
+        if (![@[@"enabled", @"floating", @"haptic", @"onlineTranslation", @"translationButtons", @"dragHaptic", @"autoSearch"] containsObject:key]) return;
         if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
         value = @([value boolValue]);
     }
@@ -272,9 +285,11 @@ static NSData *SSBallThumbnail(NSURL *url) {
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)editAPI:(NSInteger)p {
-    NSString *name = @[@"百度翻译", @"有道智云", @"DeepL"][p];
+    NSString *name = SSEngineTitle((SSOnlineEngine)(p+1));
     BOOL saved = SSReadKeys(p) != nil;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:name message:saved ? @"已保存，重新填写可替换。" : @"尚未配置" preferredStyle:UIAlertControllerStyleAlert];
+    NSString *endpoint = @[@"fanyi-api.baidu.com/api/trans/vip/translate", @"openapi.youdao.com/api", @"api-free.deepl.com/v2/translate 或 api.deepl.com/v2/translate"][p];
+    NSString *detail = [NSString stringWithFormat:@"%@\n%@",saved ? @"已保存，重新填写可替换。" : @"尚未配置",endpoint];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:name message:detail preferredStyle:UIAlertControllerStyleAlert];
     NSArray *labels = p == 2 ? @[@"API Key（Free / Pro）"] : @[p == 0 ? @"App ID" : @"应用 ID（App Key）", @"密钥"];
     for (NSString *label in labels) {
         [a addTextFieldWithConfigurationHandler:^(UITextField *f) {

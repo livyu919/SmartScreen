@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 OwnGoal Studio
 #import "Panel.h"
+#import "SSScanSelection.h"
 #import "SSBallStyle.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <Vision/Vision.h>
@@ -619,14 +620,16 @@ static UIPanGestureRecognizer *SSBallPan;
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
         BOOL success = [handler performRequests:job error:nil];
         NSMutableArray *lines = [NSMutableArray array], *codes = [NSMutableArray array];
-        NSMutableArray<NSValue *> *boxes = [NSMutableArray array];
+        NSMutableArray<SS17ScanLine *> *rows = [NSMutableArray array];
         for (VNRecognizedTextObservation *item in ocr.results) {
-            NSString *s = [item topCandidates:1].firstObject.string;
-            if (!s.length) continue;
-            [lines addObject:s];
+            VNRecognizedText *candidate = [item topCandidates:1].firstObject;
+            if (!candidate.string.length) continue;
+            [lines addObject:candidate.string];
+            if (target != w || !success) continue;
             CGRect b = item.boundingBox;
             b.origin.y = 1.0 - CGRectGetMaxY(b);
-            [boxes addObject:[NSValue valueWithCGRect:b]];
+            SS17ScanLine *row = [SS17ScanLine lineForCandidate:candidate box:b];
+            if (row) [rows addObject:row];
         }
         for (VNBarcodeObservation *item in qr.results) {
             NSString *s = item.payloadStringValue;
@@ -670,7 +673,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.imageScanActive = NO;
             // Only full-window scans have a matching, exportable background.
             if (target == window) {
-                [panel presentScan:image text:success ? text : nil codes:codes boxes:success ? boxes : @[]
+                [panel presentScan:image text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];
             } else {
                 [panel display:success ? text : nil codes:codes];

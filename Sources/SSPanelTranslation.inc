@@ -7,15 +7,29 @@
     return _picked.count ? self.selection.copy : _source.copy;
 }
 - (void)stopTranslation {
-    _translationJob = nil;
+    [_translationJob cancel]; _translationJob = nil;
     if (!_sheetView) return;
     [_sheetView removeFromSuperview]; _sheetView = nil;
     _stack.hidden = NO;
+    if (_returnToScanSelection) {
+        _returnToScanSelection = NO;
+        _surface.hidden = YES;
+        _inlineSelection.hidden = NO;
+        _quickBar.hidden = _photoShortcut.hidden = NO;
+        [self setSheetExpanded:NO animated:NO];
+        return;
+    }
     [self setSheetExpanded:_translationWasExpanded animated:self.superview != nil];
 }
 - (UIStackView *)translationPage:(NSString *)title {
-    _translationJob = nil;
+    [_translationJob cancel]; _translationJob = nil;
     if (!_sheetView) {
+        _returnToScanSelection = _surface.hidden && _inlineSelection && !_inlineSelection.hidden && !_photoLayer;
+        if (_returnToScanSelection) {
+            _inlineSelection.hidden = YES;
+            _quickBar.hidden = _photoShortcut.hidden = YES;
+            _surface.hidden = NO;
+        }
         _translationWasExpanded = _expanded;
         [self setSheetExpanded:NO animated:YES];
     }
@@ -55,43 +69,67 @@
     return list;
 }
 - (void)chooseTranslation:(NSString *)text {
-    if (![self canUseOCR] || !text.length) return;
-    UIStackView *list = [self translationPage:@"图片翻译"];
+    if (![self canUseOCR] || !SSTranslationEnabled() || !text.length) return;
+    UIStackView *list = [self translationPage:_surface.hidden ? @"选文翻译" : @"图片翻译"];
     __weak typeof(self) weak = self;
-    UIStackView *row = Row(@[Button(@"本机译中", ^{ [weak translateOCR:text chinese:YES]; }),
-                             Button(@"本机译英", ^{ [weak translateOCR:text chinese:NO]; })]);
+    UIStackView *row = Row(@[Button(@"英译中", ^{ [weak translateOCR:text chinese:YES]; }),
+                             Button(@"中译英", ^{ [weak translateOCR:text chinese:NO]; })]);
     row.spacing = 4; row.distribution = UIStackViewDistributionFillEqually;
+    [list addArrangedSubview:Label(SSEngineTitle(SSCurrentEngine()))];
     [list addArrangedSubview:row];
     [list addArrangedSubview:Label(text)];
 }
 
-// Preserve every UTF-16 unit and avoid splitting emoji between requests.
-static NSArray<NSString *> *SSOCRChunks(NSString *source) {
-    NSMutableArray *parts = [NSMutableArray array];
-    NSUInteger start = 0;
-    while (start < source.length) {
-        NSUInteger end = MIN(start+1000,source.length);
-        if (end < source.length) {
-            NSRange newline = [source rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet options:NSBackwardsSearch range:NSMakeRange(start+500,500)];
-            if (newline.location != NSNotFound) end = NSMaxRange(newline);
-            NSRange cluster = [source rangeOfComposedCharacterSequenceAtIndex:end];
-            if (cluster.location < end) end = cluster.location > start ? cluster.location : NSMaxRange(cluster);
-        }
-        [parts addObject:[source substringWithRange:NSMakeRange(start,end-start)]];
-        start = end;
-    }
-    return parts.copy;
+- (void)stageAPIText:(NSString *)text engine:(SSOnlineEngine)engine chinese:(BOOL)chinese note:(UILabel *)note {
+    if (![self canUseOCR] || !SSIsAPI(engine) || SSCurrentEngine() != engine || !_sheetView || ![note isDescendantOfView:_sheetView]) return;
+    NSDictionary *item = @{@"provider":@(engine),@"toChinese":@(chinese),@"text":text,@"time":@(NSDate.date.timeIntervalSince1970)};
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:item format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    if (!data.length || data.length > 131072) { note.text = @"内容过长，请分段选择。"; return; }
+    NSDate *expires = [NSDate dateWithTimeIntervalSinceNow:SSOnlineLifetime];
+    [UIPasteboard.generalPasteboard setItems:@[@{SSOnlineItemType:data}]
+        options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:expires}];
+    note.text = @"请打开「设置 → 智慧识屏 → 在线翻译与测试」，点「载入选文」核对原文。此请求两分钟内有效。";
+    NSURL *settings = [NSURL URLWithString:@"App-Prefs:root=SmartScreenPrefs"];
+    [UIApplication.sharedApplication openURL:settings options:@{} completionHandler:nil];
 }
+
 - (void)translateOCR:(NSString *)source chinese:(BOOL)chinese {
-    if (![self canUseOCR] || !source.length) return;
-    UIStackView *list = [self translationPage:chinese ? @"本机翻译 · 英译中" : @"本机翻译 · 中译英"];
-    UILabel *status = Label(@"正在翻译…");
-    [list addArrangedSubview:status];
-    [list addArrangedSubview:Label(source)];
-    [self processOCR:SSOCRChunks(source) index:0 output:[NSMutableString string] chinese:chinese status:status];
+    SSOnlineEngine engine = SSCurrentEngine();
+    if (![self canUseOCR] || engine == SSEngineNone || !source.length) return;
+    NSString *text = source.copy;
+    NSString *direction = chinese ? @"英译中" : @"中译英";
+    NSString *title = [NSString stringWithFormat:@"%@ · %@",SSEngineTitle(engine),direction];
+    UIStackView *list = [self translationPage:title];
+    UILabel *note = Label(@"");
+    note.textColor = UIColor.secondaryLabelColor;
+    [list addArrangedSubview:note];
+    __weak typeof(self) weak = self;
+    if (![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+        note.text = @"没有可翻译的文字。";
+    } else if (engine == SSEngineApple) {
+        note.text = @"将下方文字发送给 Apple 在线翻译，不发送截图。";
+        [list addArrangedSubview:Button(@"发送给 Apple 翻译", ^{
+            SS17Panel *panel = weak;
+            if (![panel canUseOCR] || !panel->_sheetView || ![note isDescendantOfView:panel->_sheetView] || SSCurrentEngine() != SSEngineApple) return;
+            UIStackView *progress = [panel translationPage:title];
+            UILabel *status = Label(@"正在连接 iOS 在线翻译…");
+            [progress addArrangedSubview:status];
+            [progress addArrangedSubview:Label(text)];
+            [panel processOCR:SSOnlineChunks(text) index:0 output:[NSMutableString string] chinese:chinese status:status];
+        })];
+    } else if ([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > SSOnlineMaxBytes) {
+        note.text = @"选文过长，请分段选择，每次最多 60000 字节。";
+    } else {
+        note.text = [NSString stringWithFormat:@"继续会覆盖本机剪贴板，选文保留两分钟。请在设置页核对后发送给%@，可能产生费用。只传文字。",SSEngineTitle(engine)];
+        [list addArrangedSubview:Button(@"复制并前往设置确认", ^{
+            [weak stageAPIText:text engine:engine chinese:chinese note:note];
+        })];
+    }
+    [list addArrangedSubview:Label(text)];
 }
 - (void)processOCR:(NSArray<NSString *> *)parts index:(NSUInteger)i output:(NSMutableString *)output chinese:(BOOL)chinese status:(UILabel *)status {
     if (![self canUseOCR] || !_sheetView || ![status isDescendantOfView:_sheetView]) return;
+    if (SSCurrentEngine() != SSEngineApple) { [self stopTranslation]; return; }
     NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     while (i < parts.count && ![parts[i] stringByTrimmingCharactersInSet:space].length) {
         [output appendString:parts[i]]; i++;
@@ -102,7 +140,8 @@ static NSArray<NSString *> *SSOCRChunks(NSString *source) {
     }
     status.text = [NSString stringWithFormat:@"正在翻译 %lu / %lu…",(unsigned long)i+1,(unsigned long)parts.count];
     NSString *part = parts[i];
-    NSRange body = [part rangeOfString:[part stringByTrimmingCharactersInSet:space]];
+    NSRange body = [part rangeOfString:[part stringByTrimmingCharactersInSet:space] options:NSLiteralSearch];
+    if (body.location == NSNotFound) { [self stopTranslation]; return; }
     __weak typeof(self) weak = self;
     __weak UILabel *progress = status;
     [self requestText:[part substringWithRange:body] chinese:chinese reply:^(NSString *value, NSString *error){

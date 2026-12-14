@@ -1,0 +1,24 @@
+#pragma once
+#import <UIKit/UIKit.h>
+@class VNRecognizedText;
+
+// The line and its character boundaries are created on the existing Vision queue.
+@interface SS17ScanLine : NSObject
+@property(nonatomic,copy,readonly) NSString *text;
+@property(nonatomic,readonly) CGRect box;  // normalized, top left origin
++ (instancetype)lineForCandidate:(VNRecognizedText *)candidate box:(CGRect)box;
+@end
+
+typedef NS_ENUM(NSInteger, SS17TextCommand) {
+    SS17TextSearch, SS17TextExplain, SS17TextCopy, SS17TextAll, SS17TextTranslate,
+    SS17TextMore, SS17TextShare, SS17TextEncyclopedia, SS17TextBack
+};
+
+@interface SS17ScanSelection : UIView
+@property(nonatomic,copy) void (^onCommand)(SS17TextCommand command, NSString *selection, UIButton *button);
+@property(nonatomic) BOOL allowsTranslation;
+@property(nonatomic,weak) UIView *edgeAccessory;
+- (NSString *)selectedText;
+- (instancetype)initWithFrame:(CGRect)frame screenshot:(UIImage *)image rows:(NSArray<SS17ScanLine *> *)rows;
+- (void)clearSelection;
+@end

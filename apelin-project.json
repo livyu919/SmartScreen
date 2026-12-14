@@ -58,6 +58,7 @@
         "Foundation",
         "UIKit",
         "Vision",
+        "Network",
         "Photos",
         "QuartzCore",
         "CoreGraphics"
@@ -78,7 +79,8 @@
       "type": "bundle",
       "objcARC": true,
       "sources": [
-        "Prefs/*.m"
+        "Prefs/*.m",
+        "Sources/SSAppleOnline.m"
       ],
       "infoPlist": "Prefs/Info.plist",
       "resources": [
@@ -89,6 +91,7 @@
         "UIKit",
         "Preferences",
         "Security",
+        "Network",
         "PhotosUI",
         "CoreGraphics",
         "QuartzCore",
@@ -165,8 +168,8 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "0.5.1",
-    "description": "点击悬浮球，在本机识别中英文并选词复制。",
+    "version": "0.5.4",
+    "description": "本机识屏、选词复制和按需在线翻译。",
     "icon": "https://owngoal-dev.github.io/Apelin/icons/wiki.qaq.apelin.dev.tweak.png",
     "author": "Apelin User",
     "section": "Tweaks",
