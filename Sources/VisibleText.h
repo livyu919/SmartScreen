@@ -75,7 +75,7 @@ static CGRect SSWebClip(WKWebView *web) {
 }
 static NSString *SSArticleScript(void) {
     return @"(()=>{const d=document,b=d.body;if(!b||d.readyState==='loading')return false;if(!/^https?:$/.test(location.protocol)||d.querySelector('input[type=password],input[autocomplete*=cc-],input[autocomplete=one-time-code],input[autocomplete=current-password],[role=dialog]:not([hidden]):not([aria-hidden=true])')||d.activeElement?.matches('input,textarea,select,[role=textbox],iframe')||d.activeElement?.isContentEditable||/login|signin|checkout|payment|password|verify/i.test(location.pathname)||/登录|支付|验证码/.test(d.title))return null;"
-    @"const vp=visualViewport,L=vp.offsetLeft+cx*vp.width,T=vp.offsetTop+cy*vp.height,R=L+cw*vp.width,B=T+ch*vp.height;let out=[],count=0,nodes=0;const range=d.createRange();"
+    @"const vp=visualViewport,L=vp.offsetLeft+cx*vp.width,T=vp.offsetTop+cy*vp.height,R=L+cw*vp.width,B=T+ch*vp.height;let out=[],count=0,nodes=0,visited=0;const range=d.createRange();"
     @"const selectors='article,[itemprop=articleBody],#js_content,.article-content,main,[role=main]';"
     @"const exclude='script,style,noscript,input,form,button,textarea,select,iframe,video,[role=textbox],[aria-hidden=true],[hidden],dialog,nav,aside,footer,template,details:not([open])';"
     @"const root=[.5,.3,.7].map(y=>d.elementFromPoint((L+R)/2,T+(B-T)*y)?.closest(selectors)).find(Boolean);"
@@ -83,10 +83,12 @@ static NSString *SSArticleScript(void) {
     // Pass the visible intersection down the tree, not the entire text node's bounds.
     @"function clip(e,s,[l,t,r,b]){if(s.overflowX==='visible'&&s.overflowY==='visible')return [l,t,r,b];const q=e.getBoundingClientRect();"
     @"if(s.overflowX!=='visible'){l=Math.max(l,q.left);r=Math.min(r,q.right)}if(s.overflowY!=='visible'){t=Math.max(t,q.top);b=Math.min(b,q.bottom)}return l<r&&t<b?[l,t,r,b]:null}"
-    @"function article(e,parent,depth){if(++nodes>9000||depth>80||count>=30000||!safe(e))return;const s=getComputedStyle(e),box=clip(e,s,parent);if(!box)return;"
-    @"const block=!s.display.startsWith('inline')||e.tagName=='BR';if(block)out.push('\\n');for(const n of e.childNodes){if(count>=30000||nodes>9000)break;if(n.nodeType===1){article(n,box,depth+1);continue}if(n.nodeType!==3||!n.length)continue;"
+    @"function article(e,parent,depth){if(depth>80||count>=30000||++visited>30000)return;"
+    @"if(e.childElementCount===0&&e.tagName!=='BR'){const q=e.getBoundingClientRect();if(q.height>0&&(q.bottom<=parent[1]||q.top>=parent[3]))return}"
+    @"if(++nodes>9000||!safe(e))return;const s=getComputedStyle(e),box=clip(e,s,parent);if(!box)return;"
+    @"const block=!s.display.startsWith('inline')||e.tagName=='BR';if(block)out.push('\\n');for(const n of e.childNodes){if(count>=30000||nodes>9000||visited>30000)break;if(n.nodeType===1){article(n,box,depth+1);continue}if(n.nodeType!==3||!n.length)continue;"
     @"range.selectNodeContents(n);const q=range.getBoundingClientRect();if(!q.width||!q.height||q.right<=box[0]||q.bottom<=box[1]||q.left>=box[2]||q.top>=box[3])continue;out.push(visible(n,e,30000,box).replace(/\\s+/g,' '))}if(block)out.push('\\n')}"
-    @"if(root){let box=[L,T,R,B];for(let p=root.parentElement;p&&p!==d.documentElement;p=p.parentElement){if(!safe(p))return null;box=clip(p,getComputedStyle(p),box);if(!box)return ''}article(root,box,0);return out.join('').replace(/ *\\n[ \\n]*/g,'\\n').trim()}"
+    @"const start=root||b;let bounds=[L,T,R,B];for(let p=start.parentElement;p&&p!==d.documentElement;p=p.parentElement){if(!safe(p))return null;bounds=clip(p,getComputedStyle(p),bounds);if(!bounds)return ''}"
     @"function visible(n,e,limit,box){const [left,top,right,bottom]=box||[L,T,R,B];let line='';"
     @"function read(a,z){if(a>=z||count>=limit)return;"
     @"if(z-a>48){range.setStart(n,a);range.setEnd(n,z);const q=range.getBoundingClientRect();"
@@ -96,7 +98,5 @@ static NSString *SSArticleScript(void) {
     @"if(r.width>0&&r.height>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&d.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===e){line+=n.substringData(i,1);count++;}"
     @"else if(line&&!line.endsWith(' '))line+=' ';}}"
     @"read(0,n.length);return line}"
-    @"function walk(e){if(++nodes>3000||count>=5000||e.matches('script,style,noscript,input,form,button,textarea,select,iframe,video,[role=textbox],[aria-hidden=true]')||e.isContentEditable)return;"
-    @"let s=getComputedStyle(e);if(s.visibility!='visible'||s.display=='none'||+s.opacity<0.1||(s.getPropertyValue('-webkit-text-security')||'none')!='none'||s.webkitTextFillColor=='rgba(0, 0, 0, 0)')return;"
-    @"for(let n of e.childNodes){if(count>=5000||nodes>3000)return;if(n.nodeType==1){walk(n);continue}if(n.nodeType!=3||!n.length)continue;range.selectNodeContents(n);let box=range.getBoundingClientRect();if(box.bottom<T||box.top>B||box.left>R||box.right<L)continue;const line=visible(n,e,5000).trim();if(line)out.push(line)}}walk(b);return out.join('\\n')})()";
+    @"article(start,bounds,0);return out.join('').replace(/ *\\n[ \\n]*/g,'\\n').trim()})()";
 }
