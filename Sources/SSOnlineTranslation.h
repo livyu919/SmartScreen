@@ -6,7 +6,8 @@ typedef NS_ENUM(NSInteger, SSOnlineEngine) {
     SSEngineApple = 0,
     SSEngineBaidu,
     SSEngineYoudao,
-    SSEngineDeepL
+    SSEngineDeepL,
+    SSEngineAppleOffline
 };
 
 static inline BOOL SSIsAPI(SSOnlineEngine engine) {
@@ -18,6 +19,7 @@ static inline NSString *SSEngineTitle(SSOnlineEngine engine) {
         case SSEngineBaidu: return @"百度翻译";
         case SSEngineYoudao: return @"有道智云";
         case SSEngineDeepL: return @"DeepL";
+        case SSEngineAppleOffline: return @"iOS 本机翻译";
         default: return @"翻译已关闭";
     }
 }
@@ -26,7 +28,7 @@ static inline SSOnlineEngine SSConfiguredEngine(void) {
     if (!value) return SSEngineApple;
     if (![value isKindOfClass:NSNumber.class]) return SSEngineNone;
     NSInteger n = [value integerValue];
-    return n >= 0 && n <= 3 && [value doubleValue] == n ? (SSOnlineEngine)n : SSEngineNone;
+    return n >= 0 && n <= 4 && [value doubleValue] == n ? (SSOnlineEngine)n : SSEngineNone;
 }
 static inline SSOnlineEngine SSCurrentEngine(void) {
     Boolean valid = 0;
@@ -43,6 +45,10 @@ static const NSUInteger SSOnlineMaxBytes = 60000;
 
 typedef void (^SSOnlineReply)(NSString *value, NSString *error);
 @interface SS17AppleOnline : NSObject
+- (void)startText:(NSString *)text toChinese:(BOOL)chinese reply:(SSOnlineReply)reply;
+- (void)cancel;
+@end
+@interface SS17AppleOffline : NSObject
 - (void)startText:(NSString *)text toChinese:(BOOL)chinese reply:(SSOnlineReply)reply;
 - (void)cancel;
 @end

@@ -74,7 +74,7 @@ static UIButton *SSCardButton(NSString *title, NSString *icon, void (^tap)(UIBut
     [NSUserDefaults.standardUserDefaults setBool:approved forKey:self.permissionKey];
 }
 - (void)chooseEngine:(SSOnlineEngine)next {
-    if (![self valid] || next==_engine || (next!=SSEngineApple && !SSIsAPI(next))) return;
+    if (![self valid] || next==_engine || (next!=SSEngineApple && next!=SSEngineAppleOffline && !SSIsAPI(next))) return;
     _engine = next;
     [self present];
 }
@@ -184,7 +184,7 @@ static UIButton *SSCardButton(NSString *title, NSString *icon, void (^tap)(UIBut
     [_scroll setContentOffset:CGPointZero animated:NO];
     __weak typeof(self) weak = self;
     NSString *service = SSEngineTitle(_engine);
-    UISegmentedControl *selector = [[UISegmentedControl alloc] initWithItems:@[@"iOS",@"百度",@"有道",@"DeepL"]];
+    UISegmentedControl *selector = [[UISegmentedControl alloc] initWithItems:@[@"iOS 在线",@"百度",@"有道",@"DeepL",@"本机"]];
     selector.selectedSegmentIndex = _engine;
     selector.accessibilityLabel = @"本次翻译引擎";
     [selector addAction:[UIAction actionWithHandler:^(UIAction *a){
@@ -242,6 +242,12 @@ static UIButton *SSCardButton(NSString *title, NSString *icon, void (^tap)(UIBut
         [_list addArrangedSubview:SSCardButton(@"配置当前应用",nil,^(__unused UIButton *button){ [weak configureProvider]; })];
         [_list addArrangedSubview:_message];
         [_list addArrangedSubview:original];
+        return;
+    }
+    if (_engine == SSEngineAppleOffline) {
+        [_list addArrangedSubview:actions];
+        [_list addArrangedSubview:_message];
+        [self beginTranslation];
         return;
     }
     if (![self approved]) {

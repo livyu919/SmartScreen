@@ -72,6 +72,9 @@
     if (_engine == SSEngineApple) {
         _apple = [SS17AppleOnline new];
         [_apple startText:text toChinese:_chinese reply:done];
+    } else if (_engine == SSEngineAppleOffline) {
+        _apple = (SS17AppleOnline *)[SS17AppleOffline new];
+        [(SS17AppleOffline *)_apple startText:text toChinese:_chinese reply:done];
     } else if (SSIsAPI(_engine)) {
         NSInteger provider = _engine-1;
         NSDictionary *keys = SSReadKeys(provider);

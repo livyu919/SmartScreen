@@ -84,7 +84,8 @@ static UIButton *SSReviewButton(NSString *name, id target, SEL action) {
 - (void)directionChanged {
     _source.text = _direction.selectedSegmentIndex == 0 ? @"Good morning." : @"今天天气很好。";
     _result.text = @"";
-    _note.text = SSIsAPI(_engine) ? @"仅发送上方测试例句，可能产生费用。识屏选文请在原应用内翻译。" : @"点击测试后，Apple 将在线处理例句。";
+    if (_engine == SSEngineAppleOffline) _note.text = @"使用设备端翻译测试例句，请先下载中英文语言包。";
+    else _note.text = SSIsAPI(_engine) ? @"仅发送上方测试例句，可能产生费用。识屏选文请在原应用内翻译。" : @"点击测试后，Apple 将在线处理例句。";
     [self refreshActions];
 }
 - (void)copyResult {

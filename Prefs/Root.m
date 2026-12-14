@@ -253,7 +253,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)row {
     NSString *key = [row propertyForKey:@"key"];
     if ([key isEqual:@"translationEngine"]) {
-        if (![@[@0,@1,@2,@3] containsObject:value]) return;
+        if (![@[@0,@1,@2,@3,@4] containsObject:value]) return;
     } else if ([key isEqual:@"blocked"]) {
         if (!value) value = @"";
         if (![value isKindOfClass:NSString.class]) return;
