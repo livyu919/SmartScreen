@@ -4,15 +4,18 @@
 static inline NSString *SSPolicyPath(void) {
     return [SSProviderPath().stringByDeletingPathExtension stringByAppendingPathExtension:@"policy.plist"];
 }
+static inline NSArray<NSString *> *SSKeyNames(void) {
+    return @[@"doubleUp",@"doubleDown",@"holdUp",@"holdDown",@"bothVolume",@"actionButton"];
+}
 static inline NSDictionary *SSResolveTrigger(NSDictionary *policy) {
     NSDictionary *modes = policy[@"triggerModes"];
     NSString *bid = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
     if (!bid || ![modes isKindOfClass:NSDictionary.class]) return policy;
-    id mode = modes[bid];
-    if (![mode isEqual:@"press"] && ![mode isEqual:@"ball"]) return policy;
+    id mode = [modes[bid] isEqual:@"press"] ? @"keys" : modes[bid];
+    if (![mode isEqual:@"ball"] && ![mode isEqual:@"keys"]) return policy;
     NSMutableDictionary *resolved = policy.mutableCopy;
+    resolved[@"hardware"] = @([mode isEqual:@"keys"]);
     resolved[@"floating"] = @([mode isEqual:@"ball"]);
-    resolved[@"longPress"] = @([mode isEqual:@"press"]);
     return resolved.copy;
 }
 static inline NSDictionary *SSBallPolicy(BOOL fromSettings) {
@@ -25,9 +28,13 @@ static inline NSDictionary *SSBallPolicy(BOOL fromSettings) {
     id enabled = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"),domain));
     id floating = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("floating"),domain));
     id blocked = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("blocked"),domain));
-    id press = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("longPress"),domain));
+    id hardware = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("hardware"),domain));
     id modes = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("triggerModes"),domain));
-    NSDictionary *policy = @{@"triggerModes":[modes isKindOfClass:NSDictionary.class] ? modes : @{}, @"longPress":@([press boolValue]), @"enabled":@([enabled ?: @YES boolValue]), @"floating":@([floating ?: @YES boolValue]), @"blocked":[blocked isKindOfClass:NSString.class] ? blocked : @""};
+    NSMutableDictionary *policy = [@{@"triggerModes":[modes isKindOfClass:NSDictionary.class] ? modes : @{}, @"hardware":@([hardware boolValue]), @"enabled":@([enabled ?: @YES boolValue]), @"floating":@([floating ?: @YES boolValue]), @"blocked":[blocked isKindOfClass:NSString.class] ? blocked : @""} mutableCopy];
+    for (NSString *key in SSKeyNames()) {
+        id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,domain));
+        policy[key] = value ?: @YES;
+    }
     return fromSettings ? policy : SSResolveTrigger(policy);
 }
 static inline BOOL SSPolicyDisabled(NSDictionary *policy) {

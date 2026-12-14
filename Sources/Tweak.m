@@ -209,7 +209,7 @@ static BOOL SSKeyboardOverlaps(UIWindow *w) {
 static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     NSDictionary *options = SSOptions();
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
-    if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || (![options[@"floating"] boolValue] && ![options[@"longPress"] boolValue])) return @"当前应用已停用识屏";
+    if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || (![options[@"floating"] boolValue] && ![options[@"hardware"] boolValue])) return @"当前应用已停用识屏";
     if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) return @"请先收起键盘";
     if (HasOverlay(w)) return @"当前页面有其他窗口遮挡，请关闭后重试";
     for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
@@ -323,8 +323,7 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
     [out insertObject:[NSValue valueWithCGRect:r] atIndex:position];
 }
 
-@interface SS17Edge : NSObject <UIGestureRecognizerDelegate>
-@property(nonatomic,strong) UILongPressGestureRecognizer *screenPress;
+@interface SS17Edge : NSObject
 @property(nonatomic,weak) UIWindow *view;
 @property(nonatomic) NSUInteger keyboardGeneration;
 - (void)refreshButton;
@@ -381,55 +380,7 @@ static UIPanGestureRecognizer *SSBallPan;
     for (VNRequest *r in requests) [r cancel];
     [_hint removeFromSuperview];
 }
-- (void)setPressEnabled:(BOOL)enabled {
-    if (!enabled) {
-        [_screenPress.view removeGestureRecognizer:_screenPress];
-        _screenPress = nil;
-    } else if (!_screenPress) {
-        _screenPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(pressScan:)];
-        _screenPress.minimumPressDuration = .85;
-        _screenPress.allowableMovement = 9;
-        _screenPress.cancelsTouchesInView = NO;
-        _screenPress.delaysTouchesEnded = NO;
-        _screenPress.delegate = self;
-        [self.view addGestureRecognizer:_screenPress];
-    }
-}
-// Hit testing alone skips noninteractive labels and photos inside chat rows.
-static BOOL SSHasContentAt(UIView *view, CGPoint point, NSUInteger depth) {
-    if (view.hidden || view.alpha < .01 || !CGRectContainsPoint(view.bounds,point)) return NO;
-    if (!depth || [view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextView.class] ||
-        [view isKindOfClass:UINavigationBar.class] || [view isKindOfClass:UITabBar.class] || [view isKindOfClass:UIToolbar.class]) return YES;
-    if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length) return YES;
-    if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image &&
-        CGRectGetWidth(view.bounds) * CGRectGetHeight(view.bounds) < .8 * CGRectGetWidth(view.window.bounds) * CGRectGetHeight(view.window.bounds)) return YES;
-    for (UIView *child in view.subviews) {
-        if (SSHasContentAt(child,[child convertPoint:point fromView:view],depth-1)) return YES;
-    }
-    return NO;
-}
-static BOOL SSBlankPoint(UIWindow *window, CGPoint p) {
-    CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
-    return CGRectContainsPoint(CGRectInset(safe,16,50),p) && !SSHasContentAt(window,p,64);
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    if (gesture != _screenPress || touch.type != UITouchTypeDirect || _panel.superview || _requests || _imageScanActive) return NO;
-    for (UIView *v = touch.view; v; v = v.superview) {
-        if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UITextView.class] || v == _panel) return NO;
-    }
-    return !objc_getAssociatedObject(self.view.windowScene,&SSKeyboardKey);
-}
-- (void)pressScan:(UILongPressGestureRecognizer *)press {
-    if (press.state != UIGestureRecognizerStateBegan || press != _screenPress || press.numberOfTouches != 1) return;
-    UIWindow *w = self.view;
-    if (!w || press.view != w || _panel.superview || _requests || _imageScanActive || SSPhotoExportActive(w.windowScene) || ![SSOptions()[@"longPress"] boolValue]) return;
-    if (!SSBlankPoint(w,[press locationInView:w])) return;
-    [_hint removeFromSuperview];
-    ++_keyboardGeneration;
-    [self scanWindow];
-}
 - (void)detachBall {
-    [self setPressEnabled:NO];
     [self cancelScan];
     [self removeBallOnly];
 }
@@ -547,7 +498,7 @@ static BOOL SSBlankPoint(UIWindow *window, CGPoint p) {
     }
     [owners addObject:self];
     NSDictionary *p = SSOptions();
-    if ([p[@"disabled"] boolValue] || [p[@"excluded"] boolValue] || (![p[@"floating"] boolValue] && ![p[@"longPress"] boolValue])) {
+    if ([p[@"disabled"] boolValue] || [p[@"excluded"] boolValue] || (![p[@"floating"] boolValue] && ![p[@"hardware"] boolValue])) {
         [self detachBall];
         if ([p[@"disabled"] boolValue] || _panel.hidden) { [_panel removeFromSuperview]; _panel = nil; }
         return;
@@ -557,7 +508,6 @@ static BOOL SSBlankPoint(UIWindow *window, CGPoint p) {
         [self performSelector:@selector(recheckDockedKeyboard) withObject:nil afterDelay:.8];
     }
     if (!Active(w)) { [self detachBall]; return; }
-    [self setPressEnabled:[p[@"longPress"] boolValue]];
     [_panel resumePhotoExportIfNeeded];
     if (![p[@"floating"] boolValue]) { [self removeBallOnly]; return; }
     if (_imageScanActive || _panel.superview || SSPhotoExportActive(scene)) {
@@ -1031,11 +981,13 @@ static void CheckForegroundWindows(void) {
     ClockStage(found ? "attached" : "no-foreground-window");
 }
 
+#import "SSHardwareKeys.h"
 __attribute__((constructor)) static void TweakInitialize(void) {
     os_log(TweakLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
     @autoreleasepool {
         NSBundle *b = NSBundle.mainBundle;
         NSString *bid = b.bundleIdentifier.lowercaseString;
+        if ([bid isEqual:@"com.apple.springboard"]) { SSInstallKeys(); return; }
         if (!bid.length || ![b.bundlePath hasSuffix:@".app"] || objc_getClass("SpringBoard")) return;
         for (NSString *s in @[@"springboard", @"preferences", @"passbook", @"wallet", @"bank", @"password", @"authenticator", @"alipay", @"health", @"keychain", @"payment", @"wiki.qaq.apelin"])
             if ([bid containsString:s]) return;
@@ -1048,7 +1000,7 @@ __attribute__((constructor)) static void TweakInitialize(void) {
         }
         if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
         NSDictionary *startup = SSBallPolicy(NO);
-        if (SSPolicyDisabled(startup) || (![startup[@"floating"] boolValue] && ![startup[@"longPress"] boolValue])) return;
+        if (SSPolicyDisabled(startup) || (![startup[@"floating"] boolValue] && ![startup[@"hardware"] boolValue])) return;
         // QQ manages its own forwarding overlays. Observe scene/window events only.
         if (![bid isEqualToString:@"com.tencent.mqq"]) {
             MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
@@ -1056,6 +1008,7 @@ __attribute__((constructor)) static void TweakInitialize(void) {
             MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
+            SSListenForKeys();
             for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,
                                      UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,
                                      UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification, @"SS17RefreshButton"]) {

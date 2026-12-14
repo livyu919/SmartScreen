@@ -98,7 +98,8 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     if ((self = [self initWithBlocked:@"" save:nil])) {
         _saveModes = [save copy];
         for (NSString *key in modes) {
-            if ([modes[key] isEqual:@"press"] || [modes[key] isEqual:@"ball"]) _chosen[key.lowercaseString] = modes[key];
+            id mode = [modes[key] isEqual:@"press"] ? @"keys" : modes[key];
+            if ([mode isEqual:@"ball"] || [mode isEqual:@"keys"]) _chosen[key.lowercaseString] = mode;
         }
         _original = _chosen.copy;
     }
@@ -202,7 +203,7 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     if (_saveModes) {
         NSString *mode = _chosen[bid.lowercaseString];
         UILabel *label = (UILabel *)cell.accessoryView ?: [UILabel new];
-        label.text = [mode isEqual:@"press"] ? @"长按屏幕" : (chosen ? @"悬浮球" : @"跟随默认");
+        label.text = [mode isEqual:@"keys"] ? @"实体按键" : (chosen ? @"悬浮球" : @"跟随默认");
         label.font = [UIFont systemFontOfSize:15];
         label.textColor = chosen ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
         [label sizeToFit];
@@ -229,8 +230,8 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     if (_saveModes) {
         [_search resignFirstResponder];
         UIAlertController *sheet = [UIAlertController alertControllerWithTitle:_rows[path.row][@"name"] message:@"选择触发方式，点列表右上角「完成」保存。" preferredStyle:UIAlertControllerStyleAlert];
-        NSDictionary *titles = @{@"":@"跟随默认", @"press":@"仅长按屏幕", @"ball":@"仅悬浮球"};
-        for (NSString *mode in @[@"",@"press",@"ball"]) {
+        NSDictionary *titles = @{@"":@"跟随默认", @"keys":@"仅实体按键", @"ball":@"仅悬浮球"};
+        for (NSString *mode in @[@"",@"keys",@"ball"]) {
             [sheet addAction:[UIAlertAction actionWithTitle:titles[mode] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
                 if (mode.length) self->_chosen[key] = mode;
                 else [self->_chosen removeObjectForKey:key];

@@ -16,7 +16,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
-    if ([@[@"enabled",@"floating", @"longPress",@"blocked",@"triggerModes"] containsObject:key] && !SSWriteBallPolicy()) return NO;
+    if (([@[@"enabled",@"floating",@"blocked",@"triggerModes",@"hardware"] containsObject:key] || [SSKeyNames() containsObject:key]) && !SSWriteBallPolicy()) return NO;
     BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
     return synced;
@@ -257,7 +257,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
         if (!value) value = @"";
         if (![value isKindOfClass:NSString.class]) return;
     } else {
-        if (![@[@"enabled", @"floating", @"longPress", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key]) return;
+        if (![@[@"enabled", @"floating", @"hardware", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key] && ![SSKeyNames() containsObject:key]) return;
         if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
         value = @([value boolValue]);
     }
