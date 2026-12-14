@@ -6,11 +6,10 @@
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>触感反馈</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>haptic</string><key>default</key><true/></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>拖动选词震动</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>dragHaptic</string><key>default</key><true/></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>拖选松手自动复制</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>copyAfterDrag</string><key>default</key><false/></dict>
-<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>在线翻译</string><key>footerText</key><string>选中文字后，点「翻译」才会开始翻译。使用第三方引擎时，选文会发送给该服务，可能产生费用。</string></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>在线翻译</string><key>footerText</key><string>点「翻译」默认直接打开 Apple 翻译。系统可能将选文发送给 Apple。第三方引擎会在发送前询问，可能产生费用。</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>启用在线翻译</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>onlineTranslation</string><key>default</key><true/></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>翻译引擎</string><key>action</key><string>chooseEngine:</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>显示翻译按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>translationButtons</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>测试默认引擎 · Good morning.</string><key>action</key><string>testTranslation:</string></dict>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>悬浮球外观</string><key>footerText</key><string>自定义图片只保存圆形缩略图，供启用识屏的应用显示。</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>悬浮球样式</string><key>action</key><string>chooseBallStyle:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>从相册选择图片</string><key>action</key><string>chooseBallImage:</string></dict>

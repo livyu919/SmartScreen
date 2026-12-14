@@ -1,4 +1,5 @@
 #import "SSTranslateSettings.h"
+#import <notify.h>
 #import "../Shared/SSBroker.h"
 
 static NSArray *SSTNames(void) { return @[@"Apple 原生翻译", @"百度翻译", @"有道翻译", @"DeepL"]; }
@@ -64,6 +65,8 @@ static NSArray *SSTLabels(NSInteger index) {
             ? [@"请求失败：" stringByAppendingString:error] : @"请求失败，请刷新重试。";
     } else {
         self.activeEngine = self.selectedEngine = index;
+        CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)engine, CFSTR(APELIN_PACKAGE_ID));
+        if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) notify_post(APELIN_PACKAGE_ID "/changed");
         NSMutableSet *configured = [NSMutableSet set];
         for (NSUInteger i = 1; i < SSTIDs().count; i++) {
             for (NSString *key in SSTFields(i)) {

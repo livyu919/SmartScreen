@@ -9,7 +9,6 @@
 #import <notify.h>
 #import "SSAppPicker.h"
 #import "../Sources/SSBallStyle.h"
-#import "../Sources/SSTranslateRouter.h"
 #import "SSTranslateSettings.h"
 
 static BOOL SSStoreSetting(NSString *key, id value) {
@@ -179,10 +178,6 @@ static NSData *SSBallThumbnail(NSURL *url) {
 @end
 
 @implementation SS17RootController
-- (void)testTranslation:(__unused PSSpecifier *)row {
-    if (self.presentedViewController) return;
-    SSTTranslateSelection(self, @"Good morning.", ^(NSString *error){ [self apiNotice:error]; });
-}
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
     if (self.presentedViewController) return;
     self.ballRevision++;
