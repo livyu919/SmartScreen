@@ -544,6 +544,49 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     picker.popoverPresentationController.sourceRect = _actions.bounds;
     [vc presentViewController:picker animated:YES completion:nil];
 }
+- (void)exportQQVideo:(AVPlayerLayer *)layer item:(AVPlayerItem *)item button:(UIButton *)button save:(BOOL)save {
+    if (!button.enabled || !item || ![self canUseOCR]) return;
+    __weak typeof(self) weak = self;
+    BOOL (^current)(void) = ^BOOL{
+        SS17Panel *panel = weak;
+        return panel.window && button.window == panel.window && [panel canUseOCR] &&
+            layer.player.currentItem == item && [SSQQPlayers(panel.window) containsObject:layer];
+    };
+    if (!current()) { [self showNotice:@"视频已切换，请重新识屏" success:NO]; return; }
+    button.enabled = NO;
+    UIButtonConfiguration *style = button.configuration;
+    style.showsActivityIndicator = YES; button.configuration = style;
+    void (^reset)(void) = ^{
+        button.enabled = YES;
+        UIButtonConfiguration *normal = button.configuration;
+        normal.showsActivityIndicator = NO; button.configuration = normal;
+    };
+    SSQQPrepare(item.asset, ^(SS17Movie *movie, NSString *error){
+        SS17Panel *panel = weak;
+        if (!current() || !movie) {
+            reset(); [panel showNotice:error ?: @"视频已切换，请重新识屏" success:NO]; return;
+        }
+        NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
+        if (!save || !purpose.length || !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(movie.url.path)) {
+            reset(); [panel shareItem:movie fromButton:button]; return;
+        }
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!current()) { reset(); [weak showNotice:@"请重新识屏后保存" success:NO]; return; }
+                if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
+                    reset(); [weak showNotice:@"请允许 QQ 添加到相册" success:NO]; return;
+                }
+                [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+                    [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:movie.url];
+                } completionHandler:^(BOOL ok, __unused NSError *failure){
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        reset(); [weak showNotice:(ok && movie.url) ? @"视频已保存到相册" : @"视频保存失败，请尝试分享" success:ok];
+                    });
+                }];
+            });
+        }];
+    });
+}
 - (void)shareLink:(NSURL *)url {
     [self shareItem:url fromButton:_actions];
 }
@@ -553,7 +596,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIViewController *vc = window.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
     if (vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
-    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
+    SS17Movie *movie = [item isKindOfClass:SS17Movie.class] ? item : nil;
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[movie.url ?: item] applicationActivities:nil];
+    if (movie) sheet.completionWithItemsHandler = ^(__unused UIActivityType type, __unused BOOL completed, __unused NSArray *items, __unused NSError *error) {
+        // Retain the temporary file until the receiving extension finishes.
+        (void)movie;
+    };
     sheet.popoverPresentationController.sourceView = vc.view;
     sheet.popoverPresentationController.sourceRect = [button convertRect:button.bounds toView:vc.view];
     [self removeFromSuperview];
@@ -950,66 +998,40 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }
     NSArray *tools = partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton];
     BOOL qq = !partial && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"];
-    if (qq || (!partial && self.chatCards.count)) {
-        NSMutableArray *actions = [NSMutableArray array];
-        if (qq) {
-            __weak AVPlayerLayer *source = SSQQPlayer(self.window);
-            __weak AVPlayerItem *original = source.player.currentItem;
-            for (NSString *title in @[@"保存到相册",@"分享视频"]) {
-                [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
-                    SS17Panel *panel = weak;
-                    if (![panel canUseOCR] || !panel.window) return;
-                    AVPlayerLayer *layer = source;
-                    AVPlayerItem *item = original;
-                    if (!layer || !item || layer != SSQQPlayer(panel.window) || layer.player.currentItem != item) {
-                        [panel showNotice:@"请单独打开小视频，播放后重新识屏" success:NO]; return;
-                    }
-                    NSURL *url = SSQQVideoFile(item);
-                    if (!url) { [panel showNotice:@"播放器未提供可导出的本地视频" success:NO]; return; }
-                    UIButton *anchor = (UIButton *)[(UIStackView *)panel->_quickBar arrangedSubviews][1];
-                    NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
-                    if ([title isEqual:@"分享视频"] || !purpose.length || !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path)) {
-                        [panel shareItem:url fromButton:anchor]; return;
-                    }
-                    if (!anchor.enabled) return;
-                    anchor.enabled = NO;
-                    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status){
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            anchor.enabled = YES;
-                            if (![panel canUseOCR] || !panel.window || source != SSQQPlayer(panel.window) || source.player.currentItem != item || ![SSQQVideoFile(item) isEqual:url]) return;
-                            if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
-                                [panel showNotice:@"请允许 QQ 添加到相册" success:NO]; return;
-                            }
-                            anchor.enabled = NO;
-                            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-                                [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
-                            } completionHandler:^(BOOL ok, __unused NSError *error){
-                                dispatch_async(dispatch_get_main_queue(), ^{
-                                    anchor.enabled = YES;
-                                    [weak showNotice:ok ? @"视频已保存到相册" : @"视频保存失败，请尝试分享" success:ok];
-                                });
-                            }];
-                        });
-                    }];
-                }]];
+    if (qq) {
+        UIButton *video = [UIButton buttonWithType:UIButtonTypeSystem];
+        video.configuration = words.configuration.copy;
+        __weak UIButton *anchor = video;
+        UIDeferredMenuElement *choices = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^complete)(NSArray<UIMenuElement *> *)) {
+            SS17Panel *panel = weak;
+            if (![panel canUseOCR]) { complete(@[]); return; }
+            NSArray *players = SSQQPlayers(panel.window);
+            NSMutableArray *options = [NSMutableArray array];
+            for (AVPlayerLayer *layer in players) {
+                AVPlayerItem *item = layer.player.currentItem;
+                NSMutableArray *actions = [NSMutableArray array];
+                for (NSString *title in @[@"保存到相册",@"分享视频"]) {
+                    [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
+                        [weak exportQQVideo:layer item:item button:anchor save:[title isEqual:@"保存到相册"]];
+                    }]];
+                }
+                if (players.count == 1) [options addObjectsFromArray:actions];
+                else {
+                    NSString *label = [NSString stringWithFormat:@"第 %lu 个视频（从上到下）",(unsigned long)options.count+1];
+                    [options addObject:[UIMenu menuWithTitle:label children:actions]];
+                }
             }
-        }
-        for (NSArray<NSString *> *card in self.chatCards) {
-            NSString *body = card.lastObject;
-            NSString *title = [NSString stringWithFormat:@"%@ · %@",card.firstObject,[body componentsSeparatedByString:@"\n"].firstObject];
-            [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
-                SS17Panel *panel = weak;
-                if (![panel canUseOCR]) return;
-                [panel showText:body codes:@[] isCode:NO];
-                [panel toggleAll];
-            }]];
-        }
-        UIButton *cards = [UIButton buttonWithType:UIButtonTypeSystem];
-        cards.configuration = words.configuration.copy;
-        cards.menu = [UIMenu menuWithTitle:qq ? @"当前小视频" : @"分享卡片 · 可见文字" children:actions];
-        cards.showsMenuAsPrimaryAction = YES;
-        tools = @[words,cards,photo,qrButton];
-        NSArray *labels = @[@"分词",qq ? @"视频" : @"卡片",@"图片",@"扫码"];
+            if (!options.count) {
+                UIAction *hint = [UIAction actionWithTitle:@"未找到播放器，请打开视频后重新识屏" image:nil identifier:nil handler:^(__unused UIAction *a){}];
+                hint.attributes = UIMenuElementAttributesDisabled;
+                [options addObject:hint];
+            }
+            complete(options);
+        }];
+        video.menu = [UIMenu menuWithTitle:@"QQ 小视频" children:@[choices]];
+        video.showsMenuAsPrimaryAction = YES;
+        tools = @[words,video,photo,qrButton];
+        NSArray *labels = @[@"分词",@"视频",@"图片",@"扫码"];
         NSUInteger index = 0;
         for (UIButton *tool in tools) {
             UIButtonConfiguration *style = tool.configuration;
