@@ -7,11 +7,10 @@
 #import <Preferences/PSSpecifier.h>
 #endif
 #import <notify.h>
-#import "SSKeys.h"
 #import "SSAppPicker.h"
 #import "../Sources/SSBallStyle.h"
-#import "../Sources/SSOnlineTranslation.h"
-#import "SSOnlineReview.h"
+#import "../Sources/SSTranslateRouter.h"
+#import "SSTranslateSettings.h"
 
 static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
@@ -20,6 +19,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     notify_post(APELIN_PACKAGE_ID "/changed");
     return YES;
 }
+
 
 // Decode a bounded thumbnail from the picker file, never persist the original.
 static NSData *SSBallThumbnail(NSURL *url) {
@@ -179,13 +179,9 @@ static NSData *SSBallThumbnail(NSURL *url) {
 @end
 
 @implementation SS17RootController
-- (void)openOnlineReview:(__unused PSSpecifier *)row {
-    if (self.presentedViewController || !SSOnlineWindow(self.viewIfLoaded.window)) return;
-    if (!SSTranslationEnabled()) { [self apiNotice:@"请先启用在线翻译并选择引擎。"]; return; }
-    SS17OnlineReviewController *review = [SS17OnlineReviewController new];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:review];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:nav animated:YES completion:nil];
+- (void)testTranslation:(__unused PSSpecifier *)row {
+    if (self.presentedViewController) return;
+    SSTTranslateSelection(self, @"Good morning.", ^(NSString *error){ [self apiNotice:error]; });
 }
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
     if (self.presentedViewController) return;
@@ -244,7 +240,6 @@ static NSData *SSBallThumbnail(NSURL *url) {
     NSString *key = [row propertyForKey:@"key"];
     id fallback = [row propertyForKey:@"default"];
     if (!key.length) return fallback;
-    if ([key isEqual:@"translationEngine"]) return @(SSConfiguredEngine());
     id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(APELIN_PACKAGE_ID)));
     if ([key isEqual:@"blocked"]) return [value isKindOfClass:NSString.class] ? value : fallback;
     if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) return @([value boolValue]);
@@ -252,13 +247,11 @@ static NSData *SSBallThumbnail(NSURL *url) {
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)row {
     NSString *key = [row propertyForKey:@"key"];
-    if ([key isEqual:@"translationEngine"]) {
-        if (![@[@0,@1,@2,@3,@4] containsObject:value]) return;
-    } else if ([key isEqual:@"blocked"]) {
+    if ([key isEqual:@"blocked"]) {
         if (!value) value = @"";
         if (![value isKindOfClass:NSString.class]) return;
     } else {
-        if (![@[@"enabled", @"floating", @"haptic", @"onlineTranslation", @"instantTranslation", @"translationButtons", @"dragHaptic", @"copyAfterDrag", @"autoSearch"] containsObject:key]) return;
+        if (![@[@"enabled", @"floating", @"haptic", @"onlineTranslation", @"translationButtons", @"dragHaptic", @"copyAfterDrag", @"autoSearch"] containsObject:key]) return;
         if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
         value = @([value boolValue]);
     }
@@ -284,45 +277,10 @@ static NSData *SSBallThumbnail(NSURL *url) {
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
-- (void)editAPI:(NSInteger)p {
-    NSString *name = SSEngineTitle((SSOnlineEngine)(p+1));
-    BOOL saved = SSReadKeys(p) != nil;
-    NSString *endpoint = @[@"fanyi-api.baidu.com/api/trans/vip/translate", @"openapi.youdao.com/api", @"api-free.deepl.com/v2/translate 或 api.deepl.com/v2/translate"][p];
-    NSString *detail = [NSString stringWithFormat:@"%@\n%@",saved ? @"已保存，重新填写可替换。" : @"尚未配置",endpoint];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:name message:detail preferredStyle:UIAlertControllerStyleAlert];
-    NSArray *labels = p == 2 ? @[@"API Key（Free / Pro）"] : @[p == 0 ? @"App ID" : @"应用 ID（App Key）", @"密钥"];
-    for (NSString *label in labels) {
-        [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-            f.placeholder = label;
-            f.secureTextEntry = YES;
-            f.keyboardType = UIKeyboardTypeASCIICapable;
-            f.autocorrectionType = UITextAutocorrectionTypeNo;
-            f.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        }];
-    }
-    NSArray<UITextField *> *fields = a.textFields;
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-        NSString *app = p == 2 ? @"" : [fields.firstObject.text stringByTrimmingCharactersInSet:spaces];
-        NSString *key = [fields.lastObject.text stringByTrimmingCharactersInSet:spaces];
-        if (!key.length || (p != 2 && !app.length)) { [self apiNotice:@"请填写完整，未保存"]; return; }
-        BOOL ok = SSWriteKeys(p, @{@"id":app, @"key":key});
-        [self apiNotice:ok ? @"已保存" : @"无法写入钥匙串"];
-    }]];
-    if (saved) [a addAction:[UIAlertAction actionWithTitle:@"删除凭据" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"删除%@凭据？",name] message:nil preferredStyle:UIAlertControllerStyleAlert];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *sender) {
-            [self apiNotice:SSWriteKeys(p,nil) ? @"已删除" : @"删除失败"];
-        }]];
-        [self presentViewController:confirm animated:YES completion:nil];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+- (void)chooseEngine:(__unused PSSpecifier *)row {
+    SSTranslateSettingsController *page = [SSTranslateSettingsController new];
+    [self.navigationController pushViewController:page animated:YES];
 }
-- (void)editBaidu:(PSSpecifier *)row { [self editAPI:0]; }
-- (void)editYoudao:(PSSpecifier *)row { [self editAPI:1]; }
-- (void)editDeepL:(PSSpecifier *)row { [self editAPI:2]; }
 - (NSArray *)specifiers {
     if (!_specifiers) {
         _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];

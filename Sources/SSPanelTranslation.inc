@@ -6,9 +6,7 @@
 - (NSString *)ocrInput {
     return _picked.count ? self.selection.copy : _source.copy;
 }
-- (void)stopTranslation {
-    ++_selectionVersion;
-    [_translationCard cancel]; _translationCard = nil;
+- (void)closeSearchConfirmation {
     if (!_sheetView) return;
     [_sheetView removeFromSuperview]; _sheetView = nil;
     _stack.hidden = NO;
@@ -22,9 +20,7 @@
     }
     [self setSheetExpanded:_translationWasExpanded animated:self.superview != nil];
 }
-- (UIStackView *)translationPage:(NSString *)title {
-    ++_selectionVersion;
-    [_translationCard cancel]; _translationCard = nil;
+- (UIStackView *)searchConfirmationPage:(NSString *)title {
     if (!_sheetView) {
         _returnToScanSelection = _surface.hidden && _inlineSelection && !_inlineSelection.hidden && !_photoLayer;
         if (_returnToScanSelection) {
@@ -49,7 +45,7 @@
     UILabel *heading=Label(title); heading.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     heading.textAlignment = NSTextAlignmentCenter;
     UIView *balance = [UIView new]; [balance.widthAnchor constraintEqualToConstant:40].active = YES;
-    UIButton *close = SSHeaderButton(@"关闭",@"xmark.circle.fill",^{ [weak stopTranslation]; });
+    UIButton *close = SSHeaderButton(@"关闭",@"xmark.circle.fill",^{ [weak closeSearchConfirmation]; });
     UIStackView *bar = Row(@[balance,heading,close]);
     bar.translatesAutoresizingMaskIntoConstraints = NO; [page addSubview:bar];
     [self enableSheetPan:bar];
@@ -76,35 +72,10 @@
         [list.leftAnchor constraintEqualToAnchor:g.leftAnchor],[list.rightAnchor constraintEqualToAnchor:g.rightAnchor]]];
     return list;
 }
-- (void)queueTranslation:(NSString *)text inlineSelection:(BOOL)inlineSelection {
-    NSUInteger ticket = ++_selectionVersion;
-    if (![self canUseOCR] || _sheetView || _photoLayer || _copyBar || !SSInstantTranslation() || !SSTranslationEnabled()) return;
-    if (![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return;
-    NSString *snapshot = text.copy;
-    SSOnlineEngine initial = SSCurrentEngine();
-    __weak typeof(self) weak = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,480*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        SS17Panel *panel = weak;
-        if (!panel || panel->_selectionVersion != ticket || ![panel canUseOCR] || panel->_dragging || panel->_resizing ||
-            panel->_sheetView || panel->_photoLayer || panel->_copyBar || !SSInstantTranslation() || SSCurrentEngine()!=initial) return;
-        if (inlineSelection) {
-            if (!panel->_surface.hidden || panel->_inlineSelection.hidden || ![panel->_inlineSelection.selectedText isEqualToString:snapshot]) return;
-        } else {
-            UICollectionView *words = panel->_words;
-            if (!words.superview || panel->_surface.hidden || words.dragging || words.decelerating || words.tracking ||
-                ![panel.selection isEqualToString:snapshot]) return;
-        }
-        [panel chooseTranslation:snapshot];
-    });
-}
 - (void)chooseTranslation:(NSString *)text {
-    [self translateOCR:text chinese:SSTargetIsChinese(text)];
-}
-- (void)translateOCR:(NSString *)source chinese:(BOOL)chinese {
-    if (![self canUseOCR] || !source.length || _copyBar || !SSTranslationEnabled()) return;
-    UIStackView *list = [self translationPage:@"翻译"];
-    _translationCard = [[SS17TranslationCard alloc] initWithHost:list source:source chinese:chinese];
-    __weak typeof(self) weak = self;
-    _translationCard.onConfigure = ^{ [weak setSheetExpanded:YES animated:YES]; };
-    [_translationCard present];
+    if (![self canUseOCR] || !text.length || _copyBar || _sheetView) return;
+    UIViewController *host = self.window.rootViewController;
+    while (host.presentedViewController) host = host.presentedViewController;
+    if (host.viewIfLoaded.window != self.window || host.isBeingDismissed || host.isBeingPresented) return;
+    SSTTranslateSelection(host,text,^(NSString *message){ [self showNotice:message success:NO]; });
 }
