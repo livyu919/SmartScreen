@@ -1,4 +1,5 @@
 #import "Panel.h"
+#import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
 #import <Vision/Vision.h>
 #import <Photos/Photos.h>
@@ -56,7 +57,7 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-@interface SS17Panel () <UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
+@interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
 - (void)chooseTranslation:(NSString *)text;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
 - (void)showPageText;
@@ -104,7 +105,8 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     UISelectionFeedbackGenerator *_dragFeedback;
     CFTimeInterval _lastDragFeedback;
     UIStackView *_copyBar;
-    BOOL _openingSearch, _closeAfterSearch;
+    BOOL _closeAfterSearch;
+    __weak WKWebView *_searchWeb;
     NSUInteger _dragEnd;
     CADisplayLink *_dragScroll;
     NSArray<UIImage *> *_pictures;
@@ -430,7 +432,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     NSURL *search = SSBrowserSearchURL(s);
-    if (search) [items addObject:[UIAction actionWithTitle:@"选词搜索" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel chooseBrowser:search title:@"选词搜索"]; }]];
+    if (search) [items addObject:[UIAction actionWithTitle:@"选词搜索" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel openSearchSheet:search title:@"选词搜索"]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
     _actions.enabled = items.count > 0;
     if (!s.length) return;
@@ -1402,7 +1404,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     return [super pointInside:point withEvent:event];
 }
 - (void)openCopiedSearch:(NSURL *)url {
-    [self chooseBrowser:url title:@"选词搜索"];
+    [self openSearchSheet:url title:@"选词搜索"];
 }
 - (void)presentCopyBar:(NSURL *)url message:(NSString *)message {
     [_copyBar removeFromSuperview];
@@ -1446,44 +1448,50 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         (explain ? [term stringByAppendingString:@" 是什么意思"] : term);
     NSURL *url = SSBrowserSearchURL(query);
     if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    [self chooseBrowser:url title:encyclopedia ? @"百科" : (explain ? @"搜索解释" : @"选词搜索")];
+    [self openSearchSheet:url title:encyclopedia ? @"百科" : (explain ? @"搜索解释" : @"选词搜索")];
 }
-- (void)chooseBrowser:(NSURL *)url title:(NSString *)title {
-    if (![self canUseOCR] || !url || _openingSearch || _sheetView) return;
+- (void)openSearchSheet:(NSURL *)url title:(NSString *)title {
+    if (![self canUseOCR] || !url || _sheetView) return;
     if (_copyBar) {
         [_copyBar removeFromSuperview]; _copyBar = nil;
         _closeAfterSearch = YES;
         _surface.hidden = NO;
         self.accessibilityViewIsModal = YES;
     }
-    UIStackView *list = [self searchConfirmationPage:[title stringByAppendingString:@" · 选择浏览器"]];
-    NSString *query = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems.firstObject.value;
-    UILabel *note = Label([@"选择浏览器后，将使用百度网页搜索以下内容：\n" stringByAppendingString:query ?: @""]); note.textColor = UIColor.secondaryLabelColor;
-    [list addArrangedSubview:note];
-    __weak typeof(self) weak = self;
-    __weak UIStackView *ticket = list;
-    NSArray *names = @[@"系统默认浏览器", @"Chrome", @"Edge", @"Firefox"];
-    NSString *address = url.absoluteString;
-    NSString *encoded = [address stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
-    NSArray *targets = @[url, [NSURL URLWithString:[@"googlechromes" stringByAppendingString:[address substringFromIndex:5]]],
-        [NSURL URLWithString:[@"microsoft-edge" stringByAppendingString:[address substringFromIndex:5]]],
-        [NSURL URLWithString:[@"firefox://open-url?url=" stringByAppendingString:encoded]]];
-    [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, __unused BOOL *stop) {
-    NSURL *destination = targets[index];
-    [list addArrangedSubview:Button(name, ^{
-        SS17Panel *panel = weak;
-        if (![panel canUseOCR] || !panel->_sheetView || ![ticket isDescendantOfView:panel->_sheetView] || panel->_openingSearch) return;
-        panel->_openingSearch = YES;
-        [UIApplication.sharedApplication openURL:destination options:@{} completionHandler:^(BOOL opened) {
-            SS17Panel *owner = weak;
-            if (!owner) return;
-            owner->_openingSearch = NO;
-            if (opened) [owner removeFromSuperview];
-            else if (owner->_sheetView && [ticket isDescendantOfView:owner->_sheetView]) [owner showNotice:@"无法打开浏览器" success:NO];
-        }];
-    })];
-    }];
-    [list addArrangedSubview:Label(@"第三方浏览器需已安装。无法打开时请改选其他浏览器。")];
+    [self displaySearch:url title:title];
+}
+- (void)displaySearch:(NSURL *)url title:(NSString *)title {
+    if (![self canUseOCR] || !url) return;
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
+    _searchWeb = web;
+    web.navigationDelegate = self;
+    web.allowsBackForwardNavigationGestures = YES;
+    web.allowsLinkPreview = NO;
+    web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    web.translatesAutoresizingMaskIntoConstraints = NO;
+    [self searchConfirmationPage:title];
+    [web loadRequest:[NSURLRequest requestWithURL:url]];
+}
+- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
+    NSURL *url = action.request.URL;
+    if (web != _searchWeb || ![self canUseOCR] || ![url.scheme.lowercaseString isEqualToString:@"https"]) {
+        reply(WKNavigationActionPolicyCancel); return;
+    }
+    if (!action.targetFrame || (action.targetFrame.mainFrame && action.navigationType == WKNavigationTypeLinkActivated)) {
+        reply(WKNavigationActionPolicyCancel);
+        if (action.navigationType == WKNavigationTypeLinkActivated) [web loadRequest:action.request];
+        return;
+    }
+    reply(WKNavigationActionPolicyAllow);
+}
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (web == _searchWeb && error.code != NSURLErrorCancelled)
+        [self showNotice:@"网页加载失败，请检查网络后重试" success:NO];
+}
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self webView:web didFailProvisionalNavigation:navigation withError:error];
 }
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button {
     if (![self canUseOCR] || !text.length || _copyBar || _photoLayer || _sheetView || !_surface.hidden ||
@@ -1521,7 +1529,14 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     self.backgroundColor = UIColor.clearColor; self.accessibilityViewIsModal = NO;
     self.pasteConfiguration = nil;
     [self presentCopyBar:url message:url ? @"已复制" : @"已复制，选文过长或无有效搜索词"];
-    if (url && [SSOptions()[@"autoSearch"] boolValue]) [self openCopiedSearch:url];
+    if (url && [SSOptions()[@"autoSearch"] boolValue]) {
+        [_copyBar removeFromSuperview]; _copyBar = nil;
+        _closeAfterSearch = YES; _surface.hidden = NO; self.accessibilityViewIsModal = YES;
+        UIStackView *list = [self searchConfirmationPage:@"已复制"];
+        __weak typeof(self) weak = self;
+        [list addArrangedSubview:Button(@"在半屏中用百度搜索", ^{ [weak displaySearch:url title:@"选词搜索"]; })];
+        [list addArrangedSubview:Label(text)];
+    }
 }
 - (void)buildToolbar {
     __weak typeof(self) weak = self;

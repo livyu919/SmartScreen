@@ -8,6 +8,8 @@
 }
 - (void)closeSearchConfirmation {
     if (!_sheetView) return;
+    _searchWeb.navigationDelegate = nil;
+    [_searchWeb stopLoading]; _searchWeb = nil;
     [_sheetView removeFromSuperview]; _sheetView = nil;
     if (_closeAfterSearch) { _closeAfterSearch = NO; [self removeFromSuperview]; return; }
     _stack.hidden = NO;
@@ -47,7 +49,11 @@
     heading.textAlignment = NSTextAlignmentCenter;
     UIView *balance = [UIView new]; [balance.widthAnchor constraintEqualToConstant:40].active = YES;
     UIButton *close = SSHeaderButton(@"关闭",@"xmark.circle.fill",^{ [weak closeSearchConfirmation]; });
-    UIStackView *bar = Row(@[balance,heading,close]);
+    UIButton *back = SSHeaderButton(@"网页后退", @"chevron.left", ^{
+        SS17Panel *owner = weak;
+        if ([owner canUseOCR] && owner->_searchWeb.canGoBack) [owner->_searchWeb goBack];
+    });
+    UIStackView *bar = Row(@[_searchWeb ? back : balance,heading,close]);
     bar.translatesAutoresizingMaskIntoConstraints = NO; [page addSubview:bar];
     [self enableSheetPan:bar];
     UIScrollView *scroll = [UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -71,6 +77,16 @@
         [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
         [list.topAnchor constraintEqualToAnchor:g.topAnchor],[list.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-16],
         [list.leftAnchor constraintEqualToAnchor:g.leftAnchor],[list.rightAnchor constraintEqualToAnchor:g.rightAnchor]]];
+    WKWebView *web = _searchWeb;
+    if (web) {
+        scroll.hidden = YES;
+        [page addSubview:web];
+        [NSLayoutConstraint activateConstraints:@[
+            [web.topAnchor constraintEqualToAnchor:scroll.topAnchor],
+            [web.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
+            [web.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+            [web.trailingAnchor constraintEqualToAnchor:page.trailingAnchor]]];
+    }
     return list;
 }
 - (void)chooseTranslation:(NSString *)text {
