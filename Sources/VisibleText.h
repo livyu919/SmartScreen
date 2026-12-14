@@ -75,7 +75,7 @@ static CGRect SSWebClip(WKWebView *web) {
 }
 static NSString *SSArticleScript(void) {
     return @"(()=>{const d=document,b=d.body;if(!b||d.readyState==='loading')return false;if(!/^https?:$/.test(location.protocol)||d.querySelector('input[type=password],input[autocomplete*=cc-],input[autocomplete=one-time-code],input[autocomplete=current-password],[role=dialog]:not([hidden]):not([aria-hidden=true])')||d.activeElement?.matches('input,textarea,select,[role=textbox],iframe')||d.activeElement?.isContentEditable||/login|signin|checkout|payment|password|verify/i.test(location.pathname)||/登录|支付|验证码/.test(d.title))return null;"
-    @"const vp=visualViewport,L=vp.offsetLeft+cx*vp.width,T=vp.offsetTop+cy*vp.height,R=L+cw*vp.width,B=T+ch*vp.height;let out=[],count=0,nodes=0,visited=0;const range=d.createRange();"
+    @"const vp=visualViewport,L=vp.offsetLeft+cx*vp.width,T=vp.offsetTop+cy*vp.height,R=L+cw*vp.width,B=T+ch*vp.height;let rows=[],out=[],count=0,nodes=0,visited=0;const range=d.createRange();"
     @"const selectors='article,[itemprop=articleBody],#js_content,.article-content,main,[role=main]';"
     @"const exclude='script,style,noscript,input,form,button,textarea,select,iframe,video,[role=textbox],[aria-hidden=true],[hidden],dialog,nav,aside,footer,template,details:not([open])';"
     @"const root=[.5,.3,.7].map(y=>d.elementFromPoint((L+R)/2,T+(B-T)*y)?.closest(selectors)).find(Boolean);"
@@ -95,8 +95,8 @@ static NSString *SSArticleScript(void) {
     @"if(q.bottom<=top||q.top>=bottom||q.right<=left||q.left>=right)return;"
     @"const mid=Math.floor((a+z)/2);read(a,mid);read(mid,z);return;}"
     @"for(let i=a;i<z&&count<limit;i++){range.setStart(n,i);range.setEnd(n,i+1);const r=range.getBoundingClientRect();"
-    @"if(r.width>0&&r.height>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&d.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===e){line+=n.substringData(i,1);count++;}"
+    @"if(r.width>0&&r.height>0&&r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&d.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===e){const c=n.substringData(i,1);line+=c;count++;let a=rows[rows.length-1];if(!a||Math.abs(a.y-r.top)>r.height*.3||Math.abs(a.r-r.left)>r.height*.6){a={s:'',x:r.left,y:r.top,r:r.left,h:r.height,ends:[]};rows.push(a)}a.s+=c;a.r=Math.max(a.r,r.right);a.ends.push(a.r);}"
     @"else if(line&&!line.endsWith(' '))line+=' ';}}"
     @"read(0,n.length);return line}"
-    @"article(start,bounds,0);return out.join('').replace(/ *\\n[ \\n]*/g,'\\n').trim()})()";
+    @"article(start,bounds,0);return {text:out.join('').replace(/ *\\n[ \\n]*/g,'\\n').trim(),rows:rows.filter(a=>a.s.trim()).map(a=>[a.s,(a.x-vp.offsetLeft)/vp.width,(a.y-vp.offsetTop)/vp.height,(a.r-a.x)/vp.width,a.h/vp.height,a.ends.map(x=>(x-a.x)/(a.r-a.x))])}})()";
 }

@@ -6,6 +6,7 @@
 @interface SS17ScanLine : NSObject
 @property(nonatomic,copy,readonly) NSString *text;
 @property(nonatomic,readonly) CGRect box;  // normalized, top left origin
++ (instancetype)webLine:(NSArray *)row;
 + (instancetype)lineForCandidate:(VNRecognizedText *)candidate box:(CGRect)box;
 @end
 

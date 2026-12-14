@@ -579,13 +579,22 @@ static UIPanGestureRecognizer *SSBallPan;
         if (web.window != w || SSMainWeb(w,edge.ball) != web || !CGRectEqualToRect(clip,SSWebClip(web)) || ![url isEqual:web.URL] || !CGRectEqualToRect(web.scrollView.bounds,viewport)) { [edge hint:@"页面已变化，请重试"]; return; }
         if (error) { [edge hint:@"网页脚本执行失败，请刷新页面后重试"]; return; }
         if ([value isKindOfClass:NSNumber.class]) { [edge hint:@"网页正文加载中，请稍后再点"]; return; }
-        if (![value isKindOfClass:NSString.class]) { [edge hint:@"网页处于输入状态或受保护"]; return; }
+        if (![value isKindOfClass:NSDictionary.class] && ![value isKindOfClass:NSString.class]) { [edge hint:@"网页处于输入状态或受保护"]; return; }
+        NSDictionary *article = [value isKindOfClass:NSDictionary.class] ? value : @{};
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSArray *item in article[@"rows"]) {
+            SS17ScanLine *line = [SS17ScanLine webLine:item];
+            if (line) [rows addObject:line];
+        }
         // A text-free page may still contain a photo. Only an explicit system
         // paste can supply one here; never snapshot a web view.
         edge.ball.hidden = YES;
         SS17Panel *panel = [[SS17Panel alloc] initWithFrame:w.bounds];
         [w addSubview:panel]; edge.panel = panel;
-        [panel display:value codes:@[]];
+        NSString *text = article[@"text"] ?: @"";
+        CGRect region = [web convertRect:UIEdgeInsetsInsetRect(web.bounds,web.scrollView.adjustedContentInset) toView:panel];
+        if (rows.count && !CGRectIsEmpty(region)) [panel presentScan:nil region:region text:text codes:@[] lines:rows pictures:@[] captions:@[]];
+        else [panel display:text codes:@[]];
     }];
 }
 
@@ -717,7 +726,7 @@ static UIPanGestureRecognizer *SSBallPan;
             [window addSubview:panel];
             edge.imageScanActive = NO;
             // Only full-window scans have a matching, exportable background.
-            if (target == window || rows.count) {
+            if (target == window || rows.count || codes.count) {
                 CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];
                 [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];

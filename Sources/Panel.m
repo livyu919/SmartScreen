@@ -58,10 +58,7 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-@interface SS17ScannerWorkspace : NSObject
-+ (instancetype)defaultWorkspace;
-- (BOOL)openApplicationWithBundleID:(NSString *)identifier;
-@end
+static UIViewController *SSPhotoPresenter(UIWindow *window);
 
 @interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
 - (void)chooseTranslation:(NSString *)text;
@@ -122,6 +119,8 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     CGPoint _pageOffset;
     NSUInteger _pictureIndex;
     NSProgress *_fullTask, *_cropTask, *_previewTask;
+    VNDetectBarcodesRequest *_qrTask;
+    UIImage *_qrSource;
     __weak UIButton *_readPreview;
     UIControl *_overview, *_photoLayer;
     NSArray<SS17ScanLine *> *_scanLines;
@@ -851,21 +850,44 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         [self toggleAll];
         return;
     }
-    Class cls = NSClassFromString(@"LSApplicationWorkspace");
-    BOOL opened = NO;
-    @try {
-        SS17ScannerWorkspace *workspace = [cls respondsToSelector:@selector(defaultWorkspace)] ? [(id)cls defaultWorkspace] : nil;
-        if ([workspace respondsToSelector:@selector(openApplicationWithBundleID:)])
-            opened = [workspace openApplicationWithBundleID:@"com.apple.BarcodeScanner"];
-    } @catch (__unused NSException *exception) { opened = NO; }
-    if (opened) [self removeFromSuperview];
-    else [self showNotice:@"请从控制中心打开扫码器" success:NO];
+    [self detectQRInImage:_qrSource];
+}
+- (void)detectQRInImage:(UIImage *)image {
+    if (![self canUseOCR]) return;
+    if (!image.CGImage) { [self showNotice:@"请先粘贴或打开图片" success:NO]; return; }
+    [_qrTask cancel];
+    VNDetectBarcodesRequest *task = [VNDetectBarcodesRequest new];
+    task.symbologies = @[VNBarcodeSymbologyQR]; _qrTask = task;
+    __weak typeof(self) weak = self;
+    UIControl *layer = _photoLayer;
+    BOOL inOverview = _surface.hidden;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
+        BOOL ok = [handler performRequests:@[task] error:NULL];
+        NSMutableOrderedSet *found = [NSMutableOrderedSet orderedSet];
+        for (VNBarcodeObservation *ob in task.results) if (ob.payloadStringValue.length) [found addObject:ob.payloadStringValue];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SS17Panel *p = weak;
+            if (!p || p->_qrTask != task) return;
+            p->_qrTask = nil;
+            if (![p canUseOCR] || !p.window || layer != p->_photoLayer || inOverview != p->_surface.hidden || (layer && ![p isCurrentPhoto:image])) return;
+            if (!found.count) { [p showNotice:ok ? @"未识别到二维码" : @"识别失败，请重试" success:NO]; return; }
+            if (found.count == 1) { [p scanQR:found.firstObject]; return; }
+            UIViewController *vc = SSPhotoPresenter(p.window);
+            if (!vc) { [p showNotice:@"请关闭弹窗后重试" success:NO]; return; }
+            UIAlertController *list = [UIAlertController alertControllerWithTitle:@"选择二维码" message:nil preferredStyle:UIAlertControllerStyleAlert];
+            for (NSString *code in found) [list addAction:[UIAlertAction actionWithTitle:code style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){ [weak scanQR:code]; }]];
+            [list addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [vc presentViewController:list animated:YES completion:nil];
+        });
+    }});
 }
 - (void)presentScan:(UIImage *)screen region:(CGRect)region text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions {
-    if (!screen || ![self canUseOCR]) { [self removeFromSuperview]; return; }
+    if ((!screen && (CGRectIsNull(region) || !lines.count)) || ![self canUseOCR]) { [self removeFromSuperview]; return; }
     _pageText = text.copy; _pageCodes = codes.copy;
     BOOL partial = !CGRectIsNull(region);
+    _qrSource = screen;
     self.visiblePage = partial ? nil : screen;
     NSMutableArray *images = [NSMutableArray array], *texts = [NSMutableArray array];
     if (pictures.count == captions.count) {
@@ -881,7 +903,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIImageView *frozen = [[UIImageView alloc] initWithImage:screen];
     frozen.frame = partial ? region : _overview.bounds;
     frozen.autoresizingMask = _overview.autoresizingMask;
-    if (partial) _overview.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.44];
+    if (partial && screen) _overview.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.44];
     [_overview addSubview:frozen];
     _scanLines = lines.copy;
     _scanDim = [CAShapeLayer layer];
@@ -909,17 +931,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         } else [panel showPageText];
     });
     UIButton *photo = Button(@"图片", ^{ [weak previewCurrentPicture]; });
-    NSString *single = codes.count == 1 ? codes.firstObject : nil;
-    UIButton *qrButton = Button(codes.count ? @"二维码" : @"扫一扫", ^{ if (codes.count <= 1) [weak scanQR:single]; });
-    qrButton.accessibilityLabel = codes.count ? @"识别二维码" : @"打开系统扫码器";
-    if (codes.count > 1) {
-        NSMutableArray *choices = [NSMutableArray array];
-        for (NSString *code in codes) {
-            [choices addObject:[UIAction actionWithTitle:code image:nil identifier:nil handler:^(__unused UIAction *a){ [weak scanQR:code]; }]];
-        }
-        qrButton.menu = [UIMenu menuWithChildren:choices];
-        qrButton.showsMenuAsPrimaryAction = YES;
-    }
+    UIButton *qrButton = Button(@"识别二维码", ^{ [weak scanQR:nil]; });
     for (UIButton *button in @[words,photo,qrButton]) {
         UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
         cfg.title = button.currentTitle;
@@ -932,7 +944,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = .75;
     }
-    _quickBar = Row(partial ? @[words,qrButton] : @[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _quickBar = Row(!screen ? @[words] : (partial ? @[words,qrButton] : @[words,photo,qrButton])); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1208,7 +1220,12 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     UILabel *title = Label([NSString stringWithFormat:@"%@   %lu / %lu",[self photoName:photo],(unsigned long)index+1,(unsigned long)_pictures.count]);
     title.textColor = UIColor.whiteColor; title.numberOfLines = 1;
     title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    UIStackView *header = Row(@[title,exit]);
+    UIButton *scan = Button(@"识别二维码", ^{ if ([weak isCurrentPhoto:photo]) [weak detectQRInImage:photo]; });
+    scan.configuration = [UIButtonConfiguration tintedButtonConfiguration];
+    [scan setTitle:@"识别二维码" forState:UIControlStateNormal];
+    scan.tintColor = UIColor.whiteColor;
+    [title setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *header = Row(@[title,scan,exit]);
     header.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:header];
     UIImageView *preview = [[UIImageView alloc] initWithImage:photo];
     preview.contentMode = UIViewContentModeScaleAspectFit; preview.clipsToBounds = YES;
@@ -1635,8 +1652,8 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         [navigation addObject:[UIAction actionWithTitle:@"图片" image:[UIImage systemImageNamed:@"photo"] identifier:nil handler:^(__unused UIAction *a){ [weak previewCurrentPicture]; }]];
     }
     if (_visiblePage && !isCode) [navigation addObject:[UIAction actionWithTitle:@"框选图片" image:[UIImage systemImageNamed:@"crop"] identifier:nil handler:^(__unused UIAction *a){ [weak choosePicture]; }]];
-    if (!isCode && !codes.count && !_pageCodes.count) {
-        [navigation addObject:[UIAction actionWithTitle:@"系统扫一扫" image:[UIImage systemImageNamed:@"qrcode.viewfinder"] identifier:nil handler:^(__unused UIAction *action){ [weak scanQR:nil]; }]];
+    if (!isCode && _qrSource) {
+        [navigation addObject:[UIAction actionWithTitle:@"识别二维码" image:[UIImage systemImageNamed:@"qrcode.viewfinder"] identifier:nil handler:^(__unused UIAction *action){ [weak scanQR:nil]; }]];
     }
     if (codes.count) {
         NSMutableArray *items = [NSMutableArray array];

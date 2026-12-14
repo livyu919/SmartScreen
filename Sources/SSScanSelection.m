@@ -10,6 +10,23 @@
 @end
 
 @implementation SS17ScanLine
++ (instancetype)webLine:(NSArray *)row {
+    if (row.count != 6) return nil;
+    NSString *s = row[0]; NSArray *ends = row[5];
+    CGRect box = CGRectMake([row[1] doubleValue],[row[2] doubleValue],[row[3] doubleValue],[row[4] doubleValue]);
+    if (!s.length || ends.count != s.length || CGRectIsEmpty(box)) return nil;
+    SS17ScanLine *line = [SS17ScanLine new];
+    line->_text = s.copy; line->_box = box;
+    NSMutableData *data = [NSMutableData dataWithLength:(s.length+1)*sizeof(SSGlyphStop)];
+    SSGlyphStop *stops = data.mutableBytes;
+    NSUInteger n = 0;
+    for (NSUInteger i=0; i<s.length;) {
+        i = NSMaxRange([s rangeOfComposedCharacterSequenceAtIndex:i]);
+        stops[++n] = (SSGlyphStop){[ends[i-1] doubleValue],i};
+    }
+    line.boundaries = data; line.count = n;
+    return line;
+}
 + (instancetype)lineForCandidate:(VNRecognizedText *)candidate box:(CGRect)box {
     NSString *s = candidate.string;
     box = CGRectIntersection(box,CGRectMake(0,0,1,1));
