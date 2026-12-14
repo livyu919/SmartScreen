@@ -53,7 +53,9 @@ static inline void SSStyleBall(UIButton *ball, NSString *style, UIImage *photo, 
     ball.layer.shadowOffset = CGSizeMake(0,2);
     ball.layer.shadowRadius = 5;
     // Keep the photo on the button's full bounds, independent of imageView layout.
-    [ball setImage:usePhoto ? nil : icon forState:UIControlStateNormal];
+    [ball setImage:(usePhoto ? nil : icon) forState:UIControlStateNormal];
+    ball.imageView.hidden = usePhoto;
+    ball.tintColor = usePhoto ? UIColor.clearColor : ball.tintColor;
     [ball setBackgroundImage:usePhoto ? photo : nil forState:UIControlStateNormal];
     [ball setBackgroundImage:usePhoto ? photo : nil forState:UIControlStateHighlighted];
     [ball setNeedsLayout];

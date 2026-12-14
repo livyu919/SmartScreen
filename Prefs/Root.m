@@ -8,15 +8,16 @@
 #endif
 #import <notify.h>
 #import "SSAppPicker.h"
-#import "../Sources/SSBallStyle.h"
+#import "../Shared/SSBallSnapshot.h"
 #import "SSTranslateSettings.h"
 
 static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
+    BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
-    return YES;
+    return synced;
 }
 
 
@@ -178,6 +179,10 @@ static NSData *SSBallThumbnail(NSURL *url) {
 @end
 
 @implementation SS17RootController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID)) && SSWriteBallSnapshot()) notify_post(APELIN_PACKAGE_ID "/changed");
+}
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
     if (self.presentedViewController) return;
     self.ballRevision++;

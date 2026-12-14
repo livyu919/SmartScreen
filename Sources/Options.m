@@ -1,6 +1,6 @@
 #import "Panel.h"
 #import <notify.h>
-#import "SSBallStyle.h"
+#import "../Shared/SSBallSnapshot.h"
 
 static NSDictionary *global;
 static void Reload(void) {
@@ -23,8 +23,13 @@ static void Reload(void) {
                @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
                @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];
     if (floating && !disabled && ![SSLocal()[@"excluded"] boolValue]) {
-        id style = read(@"ballStyle");
-        UIImage *photo = (!style || [style isEqual:@"image"]) ? SSBallPhoto(read(@"ballImage")) : nil;
+        NSDictionary *appearance = SSReadBallSnapshot();
+        id style = appearance[@"ballStyle"] ?: read(@"ballStyle");
+        UIImage *photo = (!style || [style isEqual:@"image"]) ? SSBallPhoto(appearance[@"ballImage"] ?: read(@"ballImage")) : nil;
+        if (appearance) {
+            settings[@"ballEdgePercent"] = @(SSEdgePercent(appearance[@"ballEdgePercent"]));
+            settings[@"ballTransparent"] = @([appearance[@"ballTransparent"] boolValue]);
+        }
         settings[@"ballStyle"] = SSBallChoice(style,photo);
         if (photo) settings[@"ballImage"] = photo;
     }
