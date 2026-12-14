@@ -412,7 +412,16 @@ static UIPanGestureRecognizer *SSBallPan;
         objc_setAssociatedObject(ws,&SSKeyboardKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSHashTable *owners = objc_getAssociatedObject(ws,&SSBallOwnerKey);
         for (SS17Edge *edge in owners.allObjects) [edge detachBall];
-        if (visible) continue;
+        if (visible) {
+            for (SS17Edge *edge in owners.allObjects) {
+                [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(recheckDockedKeyboard) object:nil];
+                if (docked && edge.view == ws.keyWindow) {
+                    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+                    [edge performSelector:@selector(recheckDockedKeyboard) withObject:nil afterDelay:MAX(.65,duration+.25)];
+                }
+            }
+            continue;
+        }
         // A later show invalidates this ticket. DidHide supersedes the animation fallback.
         NSTimeInterval delay = input ? 0.28 : 0.04;
         if (willChange) delay += MIN(1.0,MAX(0.0,[note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]));
@@ -433,6 +442,14 @@ static UIPanGestureRecognizer *SSBallPan;
                              UIKeyboardDidChangeFrameNotification, UIKeyboardWillHideNotification, UIKeyboardDidHideNotification,
                              UISceneDidEnterBackgroundNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(trackKeyboard:) name:name object:nil];
+}
+- (void)recheckDockedKeyboard {
+    UIWindow *w = self.view;
+    UIWindowScene *scene = w.windowScene;
+    if (!scene || scene.keyWindow != w || !Active(w) || SSKeyboardOverlaps(w) ||
+        objc_getAssociatedObject(scene,&SSKeyboardKey) != SSDockedKeyboard) return;
+    objc_setAssociatedObject(scene,&SSKeyboardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self refreshButton];
 }
 - (void)refreshButton {
     UIWindow *w = self.view;
@@ -457,6 +474,10 @@ static UIPanGestureRecognizer *SSBallPan;
         [self detachBall];
         if ([p[@"disabled"] boolValue] || _panel.hidden) { [_panel removeFromSuperview]; _panel = nil; }
         return;
+    }
+    if (objc_getAssociatedObject(scene,&SSKeyboardKey) == SSDockedKeyboard && !SSKeyboardOverlaps(w)) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(recheckDockedKeyboard) object:nil];
+        [self performSelector:@selector(recheckDockedKeyboard) withObject:nil afterDelay:.8];
     }
     if (!Active(w) || objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) {
         [self detachBall];
@@ -881,7 +902,15 @@ static void SSWindowLayout(UIWindow *w, SEL sel) {
     enum { Portrait = 1, Keyboard = 2 };
     NSUInteger state = (portrait ? Portrait : 0) | (covered ? Keyboard : 0);
     NSNumber *previous = objc_getAssociatedObject(w, &SSWindowLayoutStateKey);
-    if (previous && previous.unsignedIntegerValue == state) return;
+    if (previous && previous.unsignedIntegerValue == state) {
+        UIButton *ball = edge.ball;
+        if (ball && (ball.hidden || ball.superview != w) && !edge.imageScanActive && !edge.panel.superview &&
+            !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && !covered && Active(w)) {
+            [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(refreshButton) object:nil];
+            [edge performSelector:@selector(refreshButton) withObject:nil afterDelay:0];
+        }
+        return;
+    }
     objc_setAssociatedObject(w, &SSWindowLayoutStateKey, @(state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!portrait || covered) { [edge detachBall]; return; }
     // The guide may settle after DidHide, or collapse without a hide notification.

@@ -41,7 +41,9 @@ NSDictionary *SSOptions(void) {
         Reload();
         int token;
         notify_register_dispatch(APELIN_PACKAGE_ID "/changed", &token, dispatch_get_main_queue(), ^(__unused int t){ Reload(); });
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ Reload(); }];
+        for (NSString *event in @[UIApplicationDidBecomeActiveNotification, UISceneWillEnterForegroundNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ Reload(); }];
+        }
     });
     NSMutableDictionary *options = global.mutableCopy;
     NSDictionary *local = SSLocal();
