@@ -76,6 +76,7 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     UISegmentedControl *_scope;
     UISearchBar *_search;
     BOOL _loaded, _hasApps;
+    NSCountedSet *_names;
 }
 
 - (instancetype)initWithBlocked:(NSString *)blocked save:(BOOL (^)(NSString *))save {
@@ -132,6 +133,7 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     for (NSString *bid in [missing.allValues sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]) {
         [rows addObject:@{@"id":bid, @"name":@"未列出的应用"}];
     }
+    _names = [[NSCountedSet alloc] initWithArray:[installed valueForKey:@"name"]];
     _all = rows.copy; _loaded = YES; _hasApps = installed.count > 0;
     [self filterRows];
 }
@@ -147,14 +149,16 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
         [rows addObject:entry];
     }
     _rows = rows.copy;
+    [_scope setTitle:[NSString stringWithFormat:@"全部 %lu", (unsigned long)_all.count] forSegmentAtIndex:0];
+    self.navigationController.modalInPresentation = ![_original isEqualToDictionary:_chosen];
     self.navigationItem.rightBarButtonItem.enabled = _loaded && ![_original isEqualToDictionary:_chosen];
     [self.tableView reloadData];
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (!_loaded) return @"正在读取应用…";
-    if (!_hasApps) return @"系统未返回应用列表，仍可在上一页手动填写 Bundle ID。";
-    if (!_rows.count) return _search.text.length ? @"未找到匹配的应用" : @"尚未选择应用";
+    if (!_hasApps) return @"未能读取应用列表，请关闭后重试。";
+    if (!_rows.count) return _search.text.length ? @"没有匹配的应用，请尝试其他关键词。" : @"还没有选择应用，请在「全部」中勾选。";
     return nil;
 }
 - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text { [self filterRows]; }
@@ -171,7 +175,11 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
         if (icon) [_icons setObject:icon forKey:bid];
     }
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
-    content.text = entry[@"name"]; content.secondaryText = bid;
+    BOOL chosen = _chosen[bid.lowercaseString] != nil;
+    content.text = entry[@"name"];
+    BOOL showID = !entry[@"bundle"] || [_names countForObject:content.text] > 1 || _search.text.length;
+    content.secondaryText = showID && ![content.text isEqualToString:bid] ? bid : nil;
+    content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     content.secondaryTextProperties.numberOfLines = 2;
     content.image = icon;
@@ -179,7 +187,15 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     content.imageProperties.reservedLayoutSize = CGSizeMake(38,38);
     content.imageProperties.cornerRadius = 8;
     cell.contentConfiguration = content;
-    cell.accessoryType = _chosen[bid.lowercaseString] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    UIImageView *mark = (UIImageView *)cell.accessoryView;
+    if (!mark) {
+        mark = [[UIImageView alloc] initWithFrame:CGRectMake(0,0,24,24)];
+        mark.contentMode = UIViewContentModeScaleAspectFit;
+        cell.accessoryView = mark;
+    }
+    mark.image = [UIImage systemImageNamed:chosen ? @"checkmark.circle.fill" : @"circle"];
+    mark.tintColor = chosen ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
+    cell.accessibilityTraits = UIAccessibilityTraitButton | (chosen ? UIAccessibilityTraitSelected : 0);
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {

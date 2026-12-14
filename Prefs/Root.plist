@@ -15,7 +15,6 @@
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>恢复默认悬浮球</string><key>action</key><string>resetBallImage:</string></dict>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>浏览器搜索</string><key>footerText</key><string>开启后，复制时显示半屏搜索确认页。关闭时可点复制提示中的「选词搜索」。仅在点击搜索后使用百度网页搜索。</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>复制后显示搜索确认页</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>autoSearch</string><key>default</key><false/></dict>
-<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>应用黑名单</string><key>footerText</key><string>黑名单优先于应用内设置。也可以手动填写 Bundle ID，多个用逗号分隔。</string></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>应用黑名单</string><key>footerText</key><string>选中的应用将停用智慧识屏。黑名单优先于应用内设置。</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>选择应用</string><key>action</key><string>chooseBlockedApps:</string></dict>
-<dict><key>cell</key><string>PSEditTextCell</string><key>placeholder</key><string>com.example.app</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>blocked</string><key>default</key><string></string></dict>
 </array></dict></plist>
