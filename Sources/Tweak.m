@@ -170,25 +170,9 @@ static BOOL EmptyContainer(CALayer *layer, int depth, int *budget) {
     return YES;
 }
 
-@interface SS17BallWindow : UIWindow
-@property(nonatomic,weak) UIButton *button;
-@end
-@implementation SS17BallWindow
-- (BOOL)canBecomeKeyWindow { return NO; }
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIButton *button = self.button;
-    if (!button || button.hidden || button.window != self || !button.enabled) return nil;
-    CGPoint local = [button convertPoint:point fromView:self];
-    CGFloat radius = CGRectGetWidth(button.bounds)/2;
-    if (hypot(local.x-CGRectGetMidX(button.bounds),local.y-CGRectGetMidY(button.bounds)) > radius) return nil;
-    return [button hitTest:local withEvent:event];
-}
-@end
-
 static BOOL HasOverlay(UIWindow *w) {
     NSArray<UIWindow *> *ordered = nil;
     for (UIWindow *other in w.windowScene.windows) {
-        if ([other isKindOfClass:SS17BallWindow.class]) continue;
         if (other == w || other.windowLevel < w.windowLevel || other.hidden || other.alpha <= 0) continue;
         if (other.layer.animationKeys.count) return YES;
         if (other.windowLevel == w.windowLevel && other.layer.zPosition <= w.layer.zPosition && !w.layer.animationKeys.count) {
@@ -340,7 +324,6 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
 }
 
 @interface SS17Edge : NSObject
-@property(nonatomic,strong) SS17BallWindow *overlay;
 @property(nonatomic,weak) UIWindow *view;
 @property(nonatomic) NSUInteger keyboardGeneration;
 - (void)refreshButton;
@@ -382,19 +365,11 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
 }
 static __weak SS17Edge *SSBallHost;
 static UIButton *SSSharedBall;
-- (UIView *)containerForWindow:(UIWindow *)window {
+// Leave QQ's window-level menus and forwarding overlays above the ball.
+static UIView *SSBallContainer(UIWindow *window) {
     if (![NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"]) return window;
-    if (_overlay.windowScene != window.windowScene) {
-        _overlay.hidden = YES;
-        _overlay = [[SS17BallWindow alloc] initWithWindowScene:window.windowScene];
-        _overlay.windowLevel = UIWindowLevelNormal + 0.1;
-        _overlay.backgroundColor = UIColor.clearColor;
-        _overlay.opaque = NO;
-        UIViewController *root = [UIViewController new];
-        root.view.backgroundColor = UIColor.clearColor;
-        _overlay.rootViewController = root;
-    }
-    return _overlay.rootViewController.view;
+    UIView *root = window.rootViewController.viewIfLoaded;
+    return root.window == window && !root.hidden ? root : nil;
 }
 static UIPanGestureRecognizer *SSBallPan;
 - (void)cancelScan {
@@ -407,9 +382,6 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (void)detachBall {
     [self cancelScan];
-    _overlay.button = nil;
-    _overlay.hidden = YES;
-    _overlay = nil;
     if (!_ball) return;
     _ball.hidden = YES;
     [_ball.layer removeAllAnimations];
@@ -538,7 +510,7 @@ static UIPanGestureRecognizer *SSBallPan;
         _ball.hidden = YES;
         return;
     }
-    UIView *container = [self containerForWindow:w];
+    UIView *container = SSBallContainer(w);
     if (!container) { [self detachBall]; return; }
     if (!_ball) {
         [SSBallHost detachBall];
@@ -558,10 +530,6 @@ static UIPanGestureRecognizer *SSBallPan;
         if (SSBallPan.view) [SSBallPan.view removeGestureRecognizer:SSBallPan];
         SSBallPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveBall:)];
         [_ball addGestureRecognizer:SSBallPan];
-    }
-    if (_overlay) {
-        _overlay.button = _ball;
-        if (_overlay.hidden) _overlay.hidden = NO;
     }
     NSInteger percent = SSEdgePercent(p[@"ballEdgePercent"]);
     BOOL changed = percent != _edgePercent;
@@ -590,7 +558,7 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (void)dockRight:(BOOL)right {
     UIWindow *w = self.view;
-    if (!w || _ball.window != (_overlay ?: w)) return;
+    if (!w || _ball.window != w) return;
     // Both offsets are zero when half the ball is tucked away.
     _dockedLeft = !right;
     CGFloat inset = SSEdgeInset(_edgePercent);
@@ -602,7 +570,7 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (void)moveBall:(UIPanGestureRecognizer *)pan {
     UIWindow *w = self.view;
-    if (!w || !_ball || pan.view != _ball || _ball.window != (_overlay ?: w) || SSBallHost != self) return;
+    if (!w || !_ball || pan.view != _ball || _ball.window != w || SSBallHost != self) return;
     UIView *container = _ball.superview;
     CGRect r = container.safeAreaLayoutGuide.layoutFrame;
     CGPoint pt = [pan locationInView:container];
@@ -632,7 +600,7 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (BOOL)ownsVisibleBall {
     UIWindow *w = self.view;
-    return _ball && SSBallHost == self && !_ball.hidden && _ball.window == (_overlay ?: w) && !_overlay.hidden &&
+    return _ball && SSBallHost == self && !_ball.hidden && _ball.window == w &&
         !_panel.superview && SSPortraitWindow(w) && Active(w) && w.windowScene.keyWindow == w;
 }
 - (void)resumeKeyboardScan:(NSUInteger)generation attempts:(NSUInteger)attempts {
@@ -969,7 +937,7 @@ static void SSWindowLayout(UIWindow *w, SEL sel) {
     NSNumber *previous = objc_getAssociatedObject(w, &SSWindowLayoutStateKey);
     if (previous && previous.unsignedIntegerValue == state) {
         UIButton *ball = edge.ball;
-        UIView *container = w; // QQ does not install this layout hook.
+        UIView *container = SSBallContainer(w);
         BOOL needsBall = container && (!ball || ball.hidden || ball.superview != container);
         if (needsBall && w.windowScene.keyWindow == w && !edge.imageScanActive && !edge.panel.superview &&
             !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && Active(w)) {
@@ -1038,7 +1006,6 @@ __attribute__((constructor)) static void TweakInitialize(void) {
                                      UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,
                                      UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification, @"SS17RefreshButton"]) {
                 [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-                    if ([note.object isKindOfClass:SS17BallWindow.class]) return;
                     static NSUInteger generation;
                     NSUInteger ticket = ++generation;
                     dispatch_async(dispatch_get_main_queue(), ^{ if (ticket == generation) CheckForegroundWindows(); });
