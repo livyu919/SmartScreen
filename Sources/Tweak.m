@@ -205,6 +205,31 @@ static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     int budget = 6000;
     return LayerBlock(w.layer, &budget, 0, isolated);
 }
+// Match a right-hand action rail, or its separately positioned buttons and counters.
+static void SSCollectRail(UIView *v, UIWindow *w, NSMutableArray<UIView *> *items, int *budget, int depth) {
+    if (--*budget < 0 || depth > 100 || v.hidden || v.layer.hidden || v.alpha < .01) return;
+    CGRect r = [v convertRect:v.bounds toView:w];
+    CGFloat width = w.bounds.size.width, height = w.bounds.size.height;
+    CGFloat right = CGRectGetMaxX(w.bounds), y = CGRectGetMidY(r)-CGRectGetMinY(w.bounds);
+    if (r.size.width >= 12 && r.size.width <= MIN(110,width*.29) && r.size.height >= 10 &&
+        CGRectGetMidX(r) > right-76 && CGRectGetMidX(r) < right && y > height*.10 && y < height-65) {
+        NSString *name = NSStringFromClass(v.class).lowercaseString;
+        BOOL action = NO;
+        for (NSString *key in @[@"avatar",@"digg",@"like",@"comment",@"collect",@"favorite",@"share",@"forward",@"mute",@"sound",@"interaction",@"rightside",@"actionbar"]) {
+            if ([name containsString:key]) { action = YES; break; }
+        }
+        BOOL rail = r.size.height >= 180 && r.size.height < height*.84 && r.size.width >= 36 && v.subviews.count >= 3;
+        BOOL button = r.size.height <= 115 && ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] || (v.subviews.count && r.size.width >= 32));
+        if (rail || button || (action && r.size.height < height*.9)) {
+            [items addObject:v]; return;
+        }
+    }
+    for (UIView *child in v.subviews) {
+        if (*budget <= 0) break;
+        SSCollectRail(child,w,items,budget,depth+1);
+    }
+}
+
 static BOOL SSValidTarget(UIWindow *w, UIView *target, BOOL playback) {
     if (PageBlock(w,playback ? SSPlayback : (target != w))) return NO;
     if (target == w) return YES;
@@ -665,10 +690,36 @@ static UIPanGestureRecognizer *SSBallPan;
     _imageScanActive = YES;
     [_ball.layer removeAllAnimations];
     _ball.hidden = YES;
-    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(__unused UIGraphicsImageRendererContext *c) {
-        CGRect destination = CGRectOffset(bounds,-visible.origin.x,-visible.origin.y);
-        ok = [target drawViewHierarchyInRect:destination afterScreenUpdates:YES];
-    }];
+    NSMutableArray<UIView *> *rail = [NSMutableArray array];
+    if (douyin && target == w) {
+        int railBudget = 6000;
+        SSCollectRail(w,w,rail,&railBudget,0);
+        // A custom player may have no AVPlayerLayer. Require a vertical group in that case.
+        if (!playback) {
+            CGFloat top = CGRectGetMaxY(bounds), bottom = CGRectGetMinY(bounds);
+            BOOL feed = NO;
+            for (UIView *item in rail) {
+                for (UIView *p = item; p && p != w; p = p.superview) {
+                    NSString *name = NSStringFromClass(p.class).lowercaseString;
+                    if ([name containsString:@"feed"] || [name containsString:@"player"] || [name containsString:@"video"] || [name containsString:@"interaction"]) { feed = YES; break; }
+                }
+                CGRect r = [item convertRect:item.bounds toView:w];
+                top = MIN(top,CGRectGetMinY(r)); bottom = MAX(bottom,CGRectGetMaxY(r));
+            }
+            if (!feed || bottom-top < 180 || (rail.count < 3 && rail.firstObject.bounds.size.height < 180)) [rail removeAllObjects];
+        }
+    }
+    BOOL videoFrame = playback || rail.count > 0;
+    UIImage *image;
+    @try {
+        [UIView performWithoutAnimation:^{ for (UIView *item in rail) item.layer.hidden = YES; }];
+        image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(__unused UIGraphicsImageRendererContext *c) {
+            CGRect destination = CGRectOffset(bounds,-visible.origin.x,-visible.origin.y);
+            ok = [target drawViewHierarchyInRect:destination afterScreenUpdates:YES];
+        }];
+    } @finally {
+        [UIView performWithoutAnimation:^{ for (UIView *item in rail) item.layer.hidden = NO; }];
+    }
     if (generation != _keyboardGeneration) return;
     if ((!ok && !playback) || !image.CGImage || !SSValidTarget(w,target,playback)) {
         _imageScanActive = NO;
@@ -677,7 +728,7 @@ static UIPanGestureRecognizer *SSBallPan;
     }
     NSMutableArray<NSValue *> *regions = [NSMutableArray array];
     int imageBudget = 6000;
-    if (!playback && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
+    if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
     ClockStage("ocr-start");
@@ -762,7 +813,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.imageScanActive = NO;
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
-                CGRect region = target == window && !playback ? CGRectNull : [panel convertRect:scanFrame fromView:window];
+                CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];
                 [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];
             } else {
