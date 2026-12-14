@@ -16,7 +16,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
-    if ([@[@"enabled",@"floating", @"longPress",@"blocked"] containsObject:key] && !SSWriteBallPolicy()) return NO;
+    if ([@[@"enabled",@"floating", @"longPress",@"blocked",@"triggerModes"] containsObject:key] && !SSWriteBallPolicy()) return NO;
     BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
     return synced;
@@ -262,6 +262,15 @@ static NSData *SSBallThumbnail(NSURL *url) {
         value = @([value boolValue]);
     }
     if (!SSStoreSetting(key,value)) [self apiNotice:@"设置同步失败，请稍后重试"];
+}
+- (void)chooseTriggers:(__unused PSSpecifier *)row {
+    [self.view endEditing:YES];
+    CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID));
+    NSDictionary *modes = SSBallPolicy(YES)[@"triggerModes"];
+    SS17AppPicker *picker = [[SS17AppPicker alloc] initWithModes:modes save:^BOOL(NSDictionary *updated) {
+        return SSStoreSetting(@"triggerModes",updated);
+    }];
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
 }
 - (void)chooseBlockedApps:(__unused PSSpecifier *)row {
     [self.view endEditing:YES];

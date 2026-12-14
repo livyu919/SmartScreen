@@ -395,6 +395,23 @@ static UIPanGestureRecognizer *SSBallPan;
         [self.view addGestureRecognizer:_screenPress];
     }
 }
+// Hit testing alone skips noninteractive labels and photos inside chat rows.
+static BOOL SSHasContentAt(UIView *view, CGPoint point, NSUInteger depth) {
+    if (view.hidden || view.alpha < .01 || !CGRectContainsPoint(view.bounds,point)) return NO;
+    if (!depth || [view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextView.class] ||
+        [view isKindOfClass:UINavigationBar.class] || [view isKindOfClass:UITabBar.class] || [view isKindOfClass:UIToolbar.class]) return YES;
+    if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text.length) return YES;
+    if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image &&
+        CGRectGetWidth(view.bounds) * CGRectGetHeight(view.bounds) < .8 * CGRectGetWidth(view.window.bounds) * CGRectGetHeight(view.window.bounds)) return YES;
+    for (UIView *child in view.subviews) {
+        if (SSHasContentAt(child,[child convertPoint:point fromView:view],depth-1)) return YES;
+    }
+    return NO;
+}
+static BOOL SSBlankPoint(UIWindow *window, CGPoint p) {
+    CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+    return CGRectContainsPoint(CGRectInset(safe,16,50),p) && !SSHasContentAt(window,p,64);
+}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     if (gesture != _screenPress || touch.type != UITouchTypeDirect || _panel.superview || _requests || _imageScanActive) return NO;
     for (UIView *v = touch.view; v; v = v.superview) {
@@ -406,6 +423,7 @@ static UIPanGestureRecognizer *SSBallPan;
     if (press.state != UIGestureRecognizerStateBegan || press != _screenPress || press.numberOfTouches != 1) return;
     UIWindow *w = self.view;
     if (!w || press.view != w || _panel.superview || _requests || _imageScanActive || SSPhotoExportActive(w.windowScene) || ![SSOptions()[@"longPress"] boolValue]) return;
+    if (!SSBlankPoint(w,[press locationInView:w])) return;
     [_hint removeFromSuperview];
     ++_keyboardGeneration;
     [self scanWindow];

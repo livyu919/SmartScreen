@@ -69,6 +69,7 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
 
 @implementation SS17AppPicker {
     BOOL (^_save)(NSString *);
+    BOOL (^_saveModes)(NSDictionary *);
     NSMutableDictionary<NSString *,NSString *> *_chosen;
     NSDictionary *_original;
     NSArray<NSDictionary *> *_all, *_rows;
@@ -93,9 +94,19 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     return self;
 }
 
+- (instancetype)initWithModes:(NSDictionary *)modes save:(BOOL (^)(NSDictionary *))save {
+    if ((self = [self initWithBlocked:@"" save:nil])) {
+        _saveModes = [save copy];
+        for (NSString *key in modes) {
+            if ([modes[key] isEqual:@"press"] || [modes[key] isEqual:@"ball"]) _chosen[key.lowercaseString] = modes[key];
+        }
+        _original = _chosen.copy;
+    }
+    return self;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"应用黑名单";
+    self.title = _saveModes ? @"按应用设置触发方式" : @"应用黑名单";
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancelPicker)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(savePicker)];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -130,7 +141,8 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     NSMutableArray *rows = installed.mutableCopy;
     NSMutableDictionary *missing = _original.mutableCopy;
     for (NSDictionary *app in installed) [missing removeObjectForKey:[app[@"id"] lowercaseString]];
-    for (NSString *bid in [missing.allValues sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]) {
+    NSArray *missingIDs = _saveModes ? missing.allKeys : missing.allValues;
+    for (NSString *bid in [missingIDs sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]) {
         [rows addObject:@{@"id":bid, @"name":@"未列出的应用"}];
     }
     _names = [[NSCountedSet alloc] initWithArray:[installed valueForKey:@"name"]];
@@ -187,6 +199,18 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     content.imageProperties.reservedLayoutSize = CGSizeMake(38,38);
     content.imageProperties.cornerRadius = 8;
     cell.contentConfiguration = content;
+    if (_saveModes) {
+        NSString *mode = _chosen[bid.lowercaseString];
+        UILabel *label = (UILabel *)cell.accessoryView ?: [UILabel new];
+        label.text = [mode isEqual:@"press"] ? @"长按屏幕" : (chosen ? @"悬浮球" : @"跟随默认");
+        label.font = [UIFont systemFontOfSize:15];
+        label.textColor = chosen ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
+        [label sizeToFit];
+        cell.accessoryView = label;
+        cell.accessibilityValue = label.text;
+        cell.accessibilityTraits = UIAccessibilityTraitButton;
+        return cell;
+    }
     UIImageView *mark = (UIImageView *)cell.accessoryView;
     if (!mark) {
         mark = [[UIImageView alloc] initWithFrame:CGRectMake(0,0,24,24)];
@@ -202,6 +226,21 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
     [tableView deselectRowAtIndexPath:path animated:NO];
     NSString *bid = _rows[path.row][@"id"];
     NSString *key = bid.lowercaseString;
+    if (_saveModes) {
+        [_search resignFirstResponder];
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:_rows[path.row][@"name"] message:@"选择触发方式，点列表右上角「完成」保存。" preferredStyle:UIAlertControllerStyleAlert];
+        NSDictionary *titles = @{@"":@"跟随默认", @"press":@"仅长按屏幕", @"ball":@"仅悬浮球"};
+        for (NSString *mode in @[@"",@"press",@"ball"]) {
+            [sheet addAction:[UIAlertAction actionWithTitle:titles[mode] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                if (mode.length) self->_chosen[key] = mode;
+                else [self->_chosen removeObjectForKey:key];
+                [self filterRows];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
     if (_chosen[key]) [_chosen removeObjectForKey:key];
     else _chosen[key] = _original[key] ?: bid;
     [self filterRows];
@@ -209,8 +248,9 @@ static UIImage *SSAppIcon(NSDictionary *entry, CGFloat scale) {
 - (void)cancelPicker { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)savePicker {
     NSArray *ids = [_chosen.allValues sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
-    if (_save([ids componentsJoinedByString:@","])) { [self cancelPicker]; return; }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"黑名单保存失败" message:@"请重试。" preferredStyle:UIAlertControllerStyleAlert];
+    BOOL saved = _saveModes ? _saveModes(_chosen.copy) : _save([ids componentsJoinedByString:@","]);
+    if (saved) { [self cancelPicker]; return; }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:(_saveModes ? @"触发方式保存失败" : @"黑名单保存失败") message:@"请重试。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
