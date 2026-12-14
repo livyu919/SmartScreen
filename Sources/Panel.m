@@ -1,4 +1,5 @@
 #import "Panel.h"
+#import "SSWebAddress.h"
 #import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
 #import <Vision/Vision.h>
@@ -1489,20 +1490,11 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)openSelectedWeb:(NSString *)text {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![self canUseOCR] || !term.length) return;
-    NSURL *url = SSBrowserSearchURL(term);
-    if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    NSDataDetector *detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
-    NSRange range = NSMakeRange(0,term.length);
-    NSTextCheckingResult *match = [detector firstMatchInString:term options:0 range:range];
-    if (match && NSEqualRanges(match.range,range)) {
-        NSURLComponents *parts = [NSURLComponents componentsWithURL:match.URL resolvingAgainstBaseURL:NO];
-        if (!parts.host.length || parts.user || parts.password || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString]) {
-            [self showNotice:@"仅支持普通网页地址" success:NO]; return;
-        }
-        if (![term.lowercaseString hasPrefix:@"http://"]) parts.scheme = @"https";
-        if (!parts.URL) { [self showNotice:@"网址无效" success:NO]; return; }
-        url = parts.URL;
-    }
+    BOOL linkLike = NO;
+    NSURL *url = SSWebAddress(term, &linkLike);
+    if (!url && linkLike) { [self showNotice:@"请只选中一个完整的网页地址" success:NO]; return; }
+    if (!url) url = SSBrowserSearchURL(term);
+    if (!url || url.absoluteString.length > 8000) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
     __weak typeof(self) weak = self;
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
         if (opened) [weak removeFromSuperview];
