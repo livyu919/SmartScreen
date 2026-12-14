@@ -36,7 +36,9 @@ static NSArray *SSTLabels(NSInteger index) {
 - (void)setDefaultIndex:(NSInteger)index {
     CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)SSTIDs()[index], CFSTR(APELIN_PACKAGE_ID));
     if (!CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) {
-        self.notice = @"默认引擎保存失败，请重试。";
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"默认引擎保存失败，请重试。" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
     self.activeEngine = self.selectedEngine = index;
@@ -53,7 +55,7 @@ static NSArray *SSTLabels(NSInteger index) {
 - (void)sendRequest:(NSDictionary *)request {
     NSUInteger generation = ++_requestGeneration;
     if (_cancelRequest) _cancelRequest();
-    self.tableView.allowsSelection = NO;
+    self.tableView.allowsSelection = [request[@"op"] isEqual:@"status"];
     self.navigationItem.rightBarButtonItem.enabled = [request[@"op"] isEqual:@"status"];
     __weak typeof(self) weakSelf = self;
     self.cancelRequest = SSCallBroker(request, ^(NSDictionary *reply) {
@@ -63,11 +65,11 @@ static NSArray *SSTLabels(NSInteger index) {
             controller.cancelRequest = nil;
             controller.tableView.allowsSelection = YES;
             controller.navigationItem.rightBarButtonItem.enabled = YES;
-            [controller applyReply:reply request:request];
+            [controller applyReply:reply];
         });
     });
 }
-- (void)applyReply:(NSDictionary *)reply request:(NSDictionary *)request {
+- (void)applyReply:(NSDictionary *)reply {
     if (![reply isKindOfClass:NSDictionary.class]) reply = nil;
     NSString *error = reply[@"error"];
     NSString *engine = reply[@"TranslateEngine"];
@@ -77,13 +79,6 @@ static NSArray *SSTLabels(NSInteger index) {
             ? [@"请求失败：" stringByAppendingString:error] : @"请求失败，请刷新重试。";
     } else {
         self.notice = nil;
-        if ([request[@"op"] isEqual:@"save"]) {
-            if ([request[@"remove"] boolValue]) {
-                if ([request[@"engine"] isEqual:SSTIDs()[self.activeEngine]]) [self setDefaultIndex:0];
-            } else if ([request[@"engine"] isEqual:engine]) {
-                [self setDefaultIndex:index];
-            } else self.notice = @"引擎未切换，请重试。";
-        }
         NSMutableSet *configured = [NSMutableSet set];
         for (NSUInteger i = 1; i < SSTIDs().count; i++) {
             for (NSString *key in SSTFields(i)) {
@@ -100,7 +95,8 @@ static NSArray *SSTLabels(NSInteger index) {
     return section ? [SSTNames()[self.selectedEngine] stringByAppendingString:@" · API"] : @"当前使用的引擎带有勾选标记";
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (!section) return self.notice ?: @"Apple Vision 在本机识字。Apple 翻译无需密钥。离线使用请在系统「设置 → 翻译」下载两种语言并开启设备端模式。第三方引擎需保存凭据后设为默认。";
+    if (!section) return @"点选即保存为默认引擎。Apple 翻译无需密钥，第三方引擎可稍后填写凭据。";
+    if (self.notice) return self.notice;
     return @[@"",@"请开通百度通用文本翻译服务。",@"请填写有道智云文本翻译应用的凭据。",@"支持 DeepL API Free 和 Pro。"] [self.selectedEngine];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -116,7 +112,7 @@ static NSArray *SSTLabels(NSInteger index) {
             c.textLabel.text = SSTLabels(i)[ip.row];
             c.detailTextLabel.text = [self.configured containsObject:SSTFields(i)[ip.row]] ? @"已保存" : @"未填写";
         } else {
-            c.textLabel.text = @[@"配置并设为默认",@"打开官方 API 页面",@"清除此引擎凭据"][ip.row-n];
+            c.textLabel.text = @[@"填写或修改凭据",@"打开官方 API 页面",@"清除此引擎凭据"][ip.row-n];
             c.textLabel.textColor = ip.row == n+2 ? UIColor.systemRedColor : self.view.tintColor;
         }
     }
@@ -136,15 +132,9 @@ static NSArray *SSTLabels(NSInteger index) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tableView deselectRowAtIndexPath:ip animated:YES];
     if (!ip.section) {
-        if (ip.row == 0) {
-            [self setDefaultIndex:0];
-            [tableView reloadData];
-            return;
-        }
-        self.selectedEngine = ip.row;
-        if (!self.configured) [self refreshSettings];
+        [self setDefaultIndex:ip.row];
         [tableView reloadData];
-        [tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1] atScrollPosition:UITableViewScrollPositionNone animated:YES];
+        if (self.activeEngine == ip.row && ip.row && !self.configured && !self.cancelRequest) [self refreshSettings];
         return;
     }
     NSInteger i = self.selectedEngine, n = SSTFields(i).count;
@@ -154,7 +144,7 @@ static NSArray *SSTLabels(NSInteger index) {
         return;
     }
     BOOL remove = ip.row == n+2;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SSTNames()[i] message:remove ? @"清除后，如该服务正在使用，将切换为 Apple 原生翻译。" : @"留空保留已保存的值。启用后，选中文字会发送给该服务。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SSTNames()[i] message:remove ? @"默认引擎保持不变。再次使用该引擎前需要重新填写凭据。" : @"留空保留已保存的值。翻译时会先询问是否发送选文。" preferredStyle:UIAlertControllerStyleAlert];
     if (!remove) for (NSInteger j=0; j<n; j++) {
         [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
             field.placeholder = SSTLabels(i)[j];
@@ -168,7 +158,7 @@ static NSArray *SSTLabels(NSInteger index) {
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:remove ? @"清除" : @"保存并设为默认" style:remove ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:remove ? @"清除" : @"保存凭据" style:remove ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         NSMutableArray *values = [NSMutableArray array];
         for (UITextField *field in weakAlert.textFields) [values addObject:[field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @""];
         if (remove || values.count == (NSUInteger)n) [self commitEngine:i values:values remove:remove];

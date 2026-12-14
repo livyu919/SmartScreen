@@ -18,7 +18,6 @@ static void Reload(void) {
     NSMutableDictionary *settings = [@{@"disabled":@(disabled),
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
                @"translationButtons":read(@"translationButtons") ?: @YES,
-               @"onlineTranslation":read(@"onlineTranslation") ?: @YES,
                @"translationProvider":read(@"translationProvider") ?: @"apple",
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
                @"copyAfterDrag":@(CFPreferencesGetAppBooleanValue(CFSTR("copyAfterDrag"),domain,NULL)),
