@@ -847,6 +847,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.panel = panel;
             [window addSubview:panel];
             edge.imageScanActive = NO;
+            panel.douyinPlayback = douyin && videoFrame && target == window;
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
                 CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];

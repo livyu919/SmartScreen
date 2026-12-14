@@ -1,5 +1,5 @@
 #import "Panel.h"
-#import "SSQQVideo.h"
+#import "SSDouyinVideo.h"
 #import "SSWebAddress.h"
 #import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
@@ -544,13 +544,14 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     picker.popoverPresentationController.sourceRect = _actions.bounds;
     [vc presentViewController:picker animated:YES completion:nil];
 }
-- (void)exportQQVideo:(AVPlayerLayer *)layer item:(AVPlayerItem *)item button:(UIButton *)button save:(BOOL)save {
-    if (!button.enabled || !item || ![self canUseOCR]) return;
+- (void)saveDouyinSource:(id)source button:(UIButton *)button {
+    if (!button.enabled || ![self canUseOCR]) return;
+    AVAsset *asset = SSDYAsset(source);
+    if (!asset) { [self showNotice:@"未找到当前播放源，请播放后重新识屏" success:NO]; return; }
     __weak typeof(self) weak = self;
     BOOL (^current)(void) = ^BOOL{
         SS17Panel *panel = weak;
-        return panel.window && button.window == panel.window && [panel canUseOCR] &&
-            layer.player.currentItem == item && [SSQQPlayers(panel.window) containsObject:layer];
+        return panel.window && button.window == panel.window && [panel canUseOCR] && SSDYSource(panel.window) == source;
     };
     if (!current()) { [self showNotice:@"视频已切换，请重新识屏" success:NO]; return; }
     button.enabled = NO;
@@ -561,20 +562,20 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         UIButtonConfiguration *normal = button.configuration;
         normal.showsActivityIndicator = NO; button.configuration = normal;
     };
-    SSQQPrepare(item.asset, ^(SS17Movie *movie, NSString *error){
+    SSDYPrepare(asset, ^(SS17Movie *movie, NSString *error){
         SS17Panel *panel = weak;
         if (!current() || !movie) {
             reset(); [panel showNotice:error ?: @"视频已切换，请重新识屏" success:NO]; return;
         }
         NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
-        if (!save || !purpose.length || !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(movie.url.path)) {
+        if (!purpose.length || !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(movie.url.path)) {
             reset(); [panel shareItem:movie fromButton:button]; return;
         }
         [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status){
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!current()) { reset(); [weak showNotice:@"请重新识屏后保存" success:NO]; return; }
                 if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
-                    reset(); [weak showNotice:@"请允许 QQ 添加到相册" success:NO]; return;
+                    reset(); [weak showNotice:@"请允许抖音添加到相册" success:NO]; return;
                 }
                 [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
                     [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:movie.url];
@@ -997,41 +998,16 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.minimumScaleFactor = .75;
     }
     NSArray *tools = partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton];
-    BOOL qq = !partial && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"];
-    if (qq) {
+    if (!partial && self.douyinPlayback && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"]) {
         UIButton *video = [UIButton buttonWithType:UIButtonTypeSystem];
         video.configuration = words.configuration.copy;
         __weak UIButton *anchor = video;
-        UIDeferredMenuElement *choices = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^complete)(NSArray<UIMenuElement *> *)) {
-            SS17Panel *panel = weak;
-            if (![panel canUseOCR]) { complete(@[]); return; }
-            NSArray *players = SSQQPlayers(panel.window);
-            NSMutableArray *options = [NSMutableArray array];
-            for (AVPlayerLayer *layer in players) {
-                AVPlayerItem *item = layer.player.currentItem;
-                NSMutableArray *actions = [NSMutableArray array];
-                for (NSString *title in @[@"保存到相册",@"分享视频"]) {
-                    [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
-                        [weak exportQQVideo:layer item:item button:anchor save:[title isEqual:@"保存到相册"]];
-                    }]];
-                }
-                if (players.count == 1) [options addObjectsFromArray:actions];
-                else {
-                    NSString *label = [NSString stringWithFormat:@"第 %lu 个视频（从上到下）",(unsigned long)options.count+1];
-                    [options addObject:[UIMenu menuWithTitle:label children:actions]];
-                }
-            }
-            if (!options.count) {
-                UIAction *hint = [UIAction actionWithTitle:@"未找到播放器，请打开视频后重新识屏" image:nil identifier:nil handler:^(__unused UIAction *a){}];
-                hint.attributes = UIMenuElementAttributesDisabled;
-                [options addObject:hint];
-            }
-            complete(options);
-        }];
-        video.menu = [UIMenu menuWithTitle:@"QQ 小视频" children:@[choices]];
-        video.showsMenuAsPrimaryAction = YES;
+        __weak id original = SSDYSource(self.window);
+        [video addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
+            [weak saveDouyinSource:original button:anchor];
+        }] forControlEvents:UIControlEventTouchUpInside];
         tools = @[words,video,photo,qrButton];
-        NSArray *labels = @[@"分词",@"视频",@"图片",@"扫码"];
+        NSArray *labels = @[@"分词",@"无水印保存",@"图片",@"扫码"];
         NSUInteger index = 0;
         for (UIButton *tool in tools) {
             UIButtonConfiguration *style = tool.configuration;
