@@ -14,7 +14,7 @@ static void Reload(void) {
     BOOL disabled = SSPolicyDisabled(policy);
     BOOL floating = [policy[@"floating"] boolValue];
     BOOL translucent = CFPreferencesGetAppBooleanValue(CFSTR("ballTransparent"),domain,NULL);
-    NSMutableDictionary *settings = [@{@"disabled":@(disabled),
+    NSMutableDictionary *settings = [@{@"disabled":@(disabled), @"longPress":@([policy[@"longPress"] boolValue]),
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
                @"translationButtons":read(@"translationButtons") ?: @YES,
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),

@@ -14,7 +14,8 @@ static inline NSDictionary *SSBallPolicy(BOOL fromSettings) {
     id enabled = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"),domain));
     id floating = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("floating"),domain));
     id blocked = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("blocked"),domain));
-    return @{@"enabled":@([enabled ?: @YES boolValue]), @"floating":@([floating ?: @YES boolValue]), @"blocked":[blocked isKindOfClass:NSString.class] ? blocked : @""};
+    id press = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("longPress"),domain));
+    return @{@"longPress":@([press boolValue]), @"enabled":@([enabled ?: @YES boolValue]), @"floating":@([floating ?: @YES boolValue]), @"blocked":[blocked isKindOfClass:NSString.class] ? blocked : @""};
 }
 static inline BOOL SSPolicyDisabled(NSDictionary *policy) {
     NSString *ids = policy[@"blocked"];
