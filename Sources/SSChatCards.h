@@ -23,7 +23,7 @@ static void SSCardBoxes(UIView *v, UIWindow *w, CGRect clip, BOOL chat, int dept
 }
 static NSArray *SSChatBoxes(UIWindow *w) {
     NSString *bid = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
-    if (![@[@"com.tencent.mqq",@"com.tencent.xin"] containsObject:bid]) return @[];
+    if (![bid isEqualToString:@"com.tencent.xin"]) return @[];
     NSMutableArray *boxes = [NSMutableArray array];
     int budget = 5000;
     SSCardBoxes(w,w,w.bounds,NO,0,&budget,boxes);

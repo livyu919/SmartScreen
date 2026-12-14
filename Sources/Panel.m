@@ -1,4 +1,5 @@
 #import "Panel.h"
+#import "SSQQVideo.h"
 #import "SSWebAddress.h"
 #import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
@@ -948,8 +949,51 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.minimumScaleFactor = .75;
     }
     NSArray *tools = partial ? (text.length ? @[words,qrButton] : @[qrButton]) : @[words,photo,qrButton];
-    if (!partial && self.chatCards.count) {
+    BOOL qq = !partial && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"];
+    if (qq || (!partial && self.chatCards.count)) {
         NSMutableArray *actions = [NSMutableArray array];
+        if (qq) {
+            __weak AVPlayerLayer *source = SSQQPlayer(self.window);
+            __weak AVPlayerItem *original = source.player.currentItem;
+            for (NSString *title in @[@"保存到相册",@"分享视频"]) {
+                [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action){
+                    SS17Panel *panel = weak;
+                    if (![panel canUseOCR] || !panel.window) return;
+                    AVPlayerLayer *layer = source;
+                    AVPlayerItem *item = original;
+                    if (!layer || !item || layer != SSQQPlayer(panel.window) || layer.player.currentItem != item) {
+                        [panel showNotice:@"请单独打开小视频，播放后重新识屏" success:NO]; return;
+                    }
+                    NSURL *url = SSQQVideoFile(item);
+                    if (!url) { [panel showNotice:@"播放器未提供可导出的本地视频" success:NO]; return; }
+                    UIButton *anchor = (UIButton *)[(UIStackView *)panel->_quickBar arrangedSubviews][1];
+                    NSString *purpose = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"];
+                    if ([title isEqual:@"分享视频"] || !purpose.length || !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path)) {
+                        [panel shareItem:url fromButton:anchor]; return;
+                    }
+                    if (!anchor.enabled) return;
+                    anchor.enabled = NO;
+                    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status){
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            anchor.enabled = YES;
+                            if (![panel canUseOCR] || !panel.window || source != SSQQPlayer(panel.window) || source.player.currentItem != item || ![SSQQVideoFile(item) isEqual:url]) return;
+                            if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
+                                [panel showNotice:@"请允许 QQ 添加到相册" success:NO]; return;
+                            }
+                            anchor.enabled = NO;
+                            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+                                [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
+                            } completionHandler:^(BOOL ok, __unused NSError *error){
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    anchor.enabled = YES;
+                                    [weak showNotice:ok ? @"视频已保存到相册" : @"视频保存失败，请尝试分享" success:ok];
+                                });
+                            }];
+                        });
+                    }];
+                }]];
+            }
+        }
         for (NSArray<NSString *> *card in self.chatCards) {
             NSString *body = card.lastObject;
             NSString *title = [NSString stringWithFormat:@"%@ · %@",card.firstObject,[body componentsSeparatedByString:@"\n"].firstObject];
@@ -962,10 +1006,10 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         }
         UIButton *cards = [UIButton buttonWithType:UIButtonTypeSystem];
         cards.configuration = words.configuration.copy;
-        cards.menu = [UIMenu menuWithTitle:@"分享卡片 · 可见文字" children:actions];
+        cards.menu = [UIMenu menuWithTitle:qq ? @"当前小视频" : @"分享卡片 · 可见文字" children:actions];
         cards.showsMenuAsPrimaryAction = YES;
         tools = @[words,cards,photo,qrButton];
-        NSArray *labels = @[@"分词",@"卡片",@"图片",@"扫码"];
+        NSArray *labels = @[@"分词",qq ? @"视频" : @"卡片",@"图片",@"扫码"];
         NSUInteger index = 0;
         for (UIButton *tool in tools) {
             UIButtonConfiguration *style = tool.configuration;
