@@ -209,7 +209,7 @@ static BOOL SSKeyboardOverlaps(UIWindow *w) {
 static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     NSDictionary *options = SSOptions();
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
-    if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || (![options[@"floating"] boolValue] && ![options[@"hardware"] boolValue])) return @"当前应用已停用识屏";
+    if ([options[@"disabled"] boolValue] || ![options[@"floating"] boolValue]) return @"识屏已停用";
     if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) return @"请先收起键盘";
     if (HasOverlay(w)) return @"当前页面有其他窗口遮挡，请关闭后重试";
     for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
@@ -498,7 +498,7 @@ static UIPanGestureRecognizer *SSBallPan;
     }
     [owners addObject:self];
     NSDictionary *p = SSOptions();
-    if ([p[@"disabled"] boolValue] || [p[@"excluded"] boolValue] || (![p[@"floating"] boolValue] && ![p[@"hardware"] boolValue])) {
+    if ([p[@"disabled"] boolValue] || ![p[@"floating"] boolValue]) {
         [self detachBall];
         if ([p[@"disabled"] boolValue] || _panel.hidden) { [_panel removeFromSuperview]; _panel = nil; }
         return;
@@ -509,7 +509,6 @@ static UIPanGestureRecognizer *SSBallPan;
     }
     if (!Active(w)) { [self detachBall]; return; }
     [_panel resumePhotoExportIfNeeded];
-    if (![p[@"floating"] boolValue]) { [self removeBallOnly]; return; }
     if (_imageScanActive || _panel.superview || SSPhotoExportActive(scene)) {
         _ball.hidden = YES;
         return;
@@ -981,13 +980,11 @@ static void CheckForegroundWindows(void) {
     ClockStage(found ? "attached" : "no-foreground-window");
 }
 
-#import "SSHardwareKeys.h"
 __attribute__((constructor)) static void TweakInitialize(void) {
     os_log(TweakLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
     @autoreleasepool {
         NSBundle *b = NSBundle.mainBundle;
         NSString *bid = b.bundleIdentifier.lowercaseString;
-        if ([bid isEqual:@"com.apple.springboard"]) { SSInstallKeys(); return; }
         if (!bid.length || ![b.bundlePath hasSuffix:@".app"] || objc_getClass("SpringBoard")) return;
         for (NSString *s in @[@"springboard", @"preferences", @"passbook", @"wallet", @"bank", @"password", @"authenticator", @"alipay", @"health", @"keychain", @"payment", @"wiki.qaq.apelin"])
             if ([bid containsString:s]) return;
@@ -1000,7 +997,7 @@ __attribute__((constructor)) static void TweakInitialize(void) {
         }
         if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
         NSDictionary *startup = SSBallPolicy(NO);
-        if (SSPolicyDisabled(startup) || (![startup[@"floating"] boolValue] && ![startup[@"hardware"] boolValue])) return;
+        if (![startup[@"enabled"] boolValue] || ![startup[@"floating"] boolValue]) return;
         // QQ manages its own forwarding overlays. Observe scene/window events only.
         if (![bid isEqualToString:@"com.tencent.mqq"]) {
             MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
@@ -1008,7 +1005,6 @@ __attribute__((constructor)) static void TweakInitialize(void) {
             MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            SSListenForKeys();
             for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,
                                      UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,
                                      UIApplicationProtectedDataDidBecomeAvailable, UIScreenCapturedDidChangeNotification, @"SS17RefreshButton"]) {

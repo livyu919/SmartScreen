@@ -7,7 +7,6 @@
 #import <Preferences/PSSpecifier.h>
 #endif
 #import <notify.h>
-#import "SSAppPicker.h"
 #import "../Shared/SSBallPolicy.h"
 #import "../Shared/SSBallSnapshot.h"
 #import "SSTranslateSettings.h"
@@ -16,7 +15,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
-    if (([@[@"enabled",@"floating",@"blocked",@"triggerModes",@"hardware"] containsObject:key] || [SSKeyNames() containsObject:key]) && !SSWriteBallPolicy()) return NO;
+    if ([@[@"enabled",@"floating"] containsObject:key] && !SSWriteBallPolicy()) return NO;
     BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
     return synced;
@@ -186,7 +185,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
     if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) {
         BOOL synced = SSWriteBallPolicy();
         if (SSWriteBallSnapshot() || synced) notify_post(APELIN_PACKAGE_ID "/changed");
-        if (!synced) dispatch_async(dispatch_get_main_queue(), ^{ [self apiNotice:@"黑名单和开关同步失败，请重新保存"]; });
+        if (!synced) dispatch_async(dispatch_get_main_queue(), ^{ [self apiNotice:@"开关同步失败，请重新保存"]; });
     }
 }
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
@@ -247,45 +246,15 @@ static NSData *SSBallThumbnail(NSURL *url) {
     id fallback = [row propertyForKey:@"default"];
     if (!key.length) return fallback;
     id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(APELIN_PACKAGE_ID)));
-    if ([key isEqual:@"blocked"]) return [value isKindOfClass:NSString.class] ? value : fallback;
     if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) return @([value boolValue]);
     return fallback;
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)row {
     NSString *key = [row propertyForKey:@"key"];
-    if ([key isEqual:@"blocked"]) {
-        if (!value) value = @"";
-        if (![value isKindOfClass:NSString.class]) return;
-    } else {
-        if (![@[@"enabled", @"floating", @"hardware", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key] && ![SSKeyNames() containsObject:key]) return;
-        if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
-        value = @([value boolValue]);
-    }
+    if (![@[@"enabled", @"floating", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key]) return;
+    if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
+    value = @([value boolValue]);
     if (!SSStoreSetting(key,value)) [self apiNotice:@"设置同步失败，请稍后重试"];
-}
-- (void)chooseTriggers:(__unused PSSpecifier *)row {
-    [self.view endEditing:YES];
-    CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID));
-    NSDictionary *modes = SSBallPolicy(YES)[@"triggerModes"];
-    SS17AppPicker *picker = [[SS17AppPicker alloc] initWithModes:modes save:^BOOL(NSDictionary *updated) {
-        return SSStoreSetting(@"triggerModes",updated);
-    }];
-    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
-}
-- (void)chooseBlockedApps:(__unused PSSpecifier *)row {
-    [self.view endEditing:YES];
-    CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
-    CFPreferencesAppSynchronize(domain);
-    id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("blocked"), domain));
-    NSString *blocked = [value isKindOfClass:NSString.class] ? value : @"";
-    __weak typeof(self) weak = self;
-    SS17AppPicker *picker = [[SS17AppPicker alloc] initWithBlocked:blocked save:^BOOL(NSString *updated) {
-        if (!SSStoreSetting(@"blocked",updated)) return NO;
-        [weak reloadSpecifiers];
-        return YES;
-    }];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
-    [self presentViewController:nav animated:YES completion:nil];
 }
 - (void)apiNotice:(NSString *)message {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:message message:nil preferredStyle:UIAlertControllerStyleAlert];

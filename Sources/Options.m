@@ -11,17 +11,17 @@ static void Reload(void) {
         return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,domain));
     };
     NSDictionary *policy = SSBallPolicy(NO);
-    BOOL disabled = SSPolicyDisabled(policy);
+    BOOL disabled = ![policy[@"enabled"] boolValue];
     BOOL floating = [policy[@"floating"] boolValue];
     BOOL translucent = CFPreferencesGetAppBooleanValue(CFSTR("ballTransparent"),domain,NULL);
-    NSMutableDictionary *settings = [@{@"disabled":@(disabled), @"hardware":@([policy[@"hardware"] boolValue]),
+    NSMutableDictionary *settings = [@{@"disabled":@(disabled),
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
                @"translationButtons":read(@"translationButtons") ?: @YES,
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
                @"copyAfterDrag":@(CFPreferencesGetAppBooleanValue(CFSTR("copyAfterDrag"),domain,NULL)),
                @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
                @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];
-    if (floating && !disabled && ![SSLocal()[@"excluded"] boolValue]) {
+    if (floating && !disabled) {
         NSDictionary *appearance = SSReadBallSnapshot();
         id style = appearance[@"ballStyle"] ?: read(@"ballStyle");
         UIImage *photo = (!style || [style isEqual:@"image"]) ? SSBallPhoto(appearance[@"ballImage"] ?: read(@"ballImage")) : nil;
@@ -50,7 +50,7 @@ NSDictionary *SSOptions(void) {
     });
     NSMutableDictionary *options = global.mutableCopy;
     NSDictionary *local = SSLocal();
-    for (NSString *key in @[@"silent", @"excluded", @"translationButtons"]) {
+    for (NSString *key in @[@"silent", @"translationButtons"]) {
         if (local[key]) options[key] = local[key];
     }
     return options;

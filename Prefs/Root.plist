@@ -2,17 +2,7 @@
 <plist version="1.0"><dict><key>title</key><string>智慧识屏</string><key>items</key><array>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>全局设置</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>启用智慧识屏</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>enabled</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>默认触发方式</string><key>footerText</key><string>默认方式适用于所有支持的应用。单独设置的应用不跟随这两个开关，仍受总开关和黑名单限制。更改后可重启目标应用生效。</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>悬浮球触发</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>floating</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>实体按键触发</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>hardware</string><key>default</key><false/></dict>
-<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>按应用设置触发方式</string><key>action</key><string>chooseTriggers:</string></dict>
-<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>实体按键（可多选）</string><key>footerText</key><string>适用于所有启用按键的应用。长按约 0.65 秒，按键原有功能仍会执行。</string></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>双击音量＋</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>doubleUp</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>双击音量－</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>doubleDown</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>长按音量＋</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>holdUp</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>长按音量－</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>holdDown</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>同时按音量＋和－</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>bothVolume</string><key>default</key><true/></dict>
-<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>操作按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>actionButton</string><key>default</key><true/></dict>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>识屏操作</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>触感反馈</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>haptic</string><key>default</key><true/></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>拖动选词震动</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>dragHaptic</string><key>default</key><true/></dict>
@@ -24,6 +14,4 @@
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>悬浮球样式</string><key>action</key><string>chooseBallStyle:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>从相册选择图片</string><key>action</key><string>chooseBallImage:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>恢复默认悬浮球</string><key>action</key><string>resetBallImage:</string></dict>
-<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>应用黑名单</string><key>footerText</key><string>选中的应用将停用智慧识屏。黑名单优先于应用内设置。更改后请彻底退出并重新打开目标应用。</string></dict>
-<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>选择应用</string><key>action</key><string>chooseBlockedApps:</string></dict>
 </array></dict></plist>

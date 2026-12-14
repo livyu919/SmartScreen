@@ -340,8 +340,8 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
         [list.leadingAnchor constraintEqualToAnchor:g.leadingAnchor], [list.trailingAnchor constraintEqualToAnchor:g.trailingAnchor]]];
     [list addArrangedSubview:Label(NSBundle.mainBundle.bundleIdentifier)];
     NSDictionary *prefs = SSOptions();
-    for (NSString *key in @[@"translationButtons",@"silent",@"excluded"]) {
-        NSString *title = @{@"translationButtons":@"显示翻译按钮",@"silent":@"触感反馈",@"excluded":@"排除此应用"}[key];
+    for (NSString *key in @[@"translationButtons",@"silent"]) {
+        NSString *title = @{@"translationButtons":@"显示翻译按钮",@"silent":@"触感反馈"}[key];
         BOOL silent = [key isEqual:@"silent"];
         UILabel *label = Label(title);
         UISwitch *control = [UISwitch new];
