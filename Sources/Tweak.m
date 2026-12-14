@@ -5,6 +5,7 @@
 #import "SSBallStyle.h"
 #import "SSMediaGeometry.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
+#import "../Shared/SSBallPolicy.h"
 #import <Vision/Vision.h>
 #import <WebKit/WebKit.h>
 #import <os/log.h>
@@ -990,9 +991,14 @@ __attribute__((constructor)) static void TweakInitialize(void) {
             }
         }
         if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
-        MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
-        MSHookMessageEx(UIWindow.class,@selector(didAddSubview:),(IMP)SSWindowAdded,(IMP *)&SSOriginalAdded);
-        MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
+        NSDictionary *startup = SSBallPolicy(NO);
+        if (SSPolicyDisabled(startup) || ![startup[@"floating"] boolValue]) return;
+        // QQ manages its own forwarding overlays. Observe scene/window events only.
+        if (![bid isEqualToString:@"com.tencent.mqq"]) {
+            MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
+            MSHookMessageEx(UIWindow.class,@selector(didAddSubview:),(IMP)SSWindowAdded,(IMP *)&SSOriginalAdded);
+            MSHookMessageEx(UIWindow.class,@selector(becomeKeyWindow),(IMP)HookKey,(IMP *)&OriginalKey);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSString *name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification, UIWindowDidBecomeKeyNotification,
                                      UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIKeyboardDidHideNotification,

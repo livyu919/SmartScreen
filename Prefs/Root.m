@@ -8,6 +8,7 @@
 #endif
 #import <notify.h>
 #import "SSAppPicker.h"
+#import "../Shared/SSBallPolicy.h"
 #import "../Shared/SSBallSnapshot.h"
 #import "SSTranslateSettings.h"
 
@@ -15,6 +16,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
+    if ([@[@"enabled",@"floating",@"blocked"] containsObject:key] && !SSWriteBallPolicy()) return NO;
     BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
     return synced;
@@ -181,7 +183,11 @@ static NSData *SSBallThumbnail(NSURL *url) {
 @implementation SS17RootController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID)) && SSWriteBallSnapshot()) notify_post(APELIN_PACKAGE_ID "/changed");
+    if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) {
+        BOOL synced = SSWriteBallPolicy();
+        if (SSWriteBallSnapshot() || synced) notify_post(APELIN_PACKAGE_ID "/changed");
+        if (!synced) dispatch_async(dispatch_get_main_queue(), ^{ [self apiNotice:@"黑名单和开关同步失败，请重新保存"]; });
+    }
 }
 - (void)chooseBallStyle:(__unused PSSpecifier *)row {
     if (self.presentedViewController) return;

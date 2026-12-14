@@ -1,5 +1,6 @@
 #import "Panel.h"
 #import <notify.h>
+#import "../Shared/SSBallPolicy.h"
 #import "../Shared/SSBallSnapshot.h"
 
 static NSDictionary *global;
@@ -9,11 +10,9 @@ static void Reload(void) {
     id (^read)(NSString *) = ^id(NSString *key){
         return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,domain));
     };
-    NSString *ids = read(@"blocked");
-    NSCharacterSet *separator = [NSCharacterSet characterSetWithCharactersInString:@",，;； \t\n\r"];
-    BOOL blocked = [ids isKindOfClass:NSString.class] && [[ids.lowercaseString componentsSeparatedByCharactersInSet:separator] containsObject:NSBundle.mainBundle.bundleIdentifier.lowercaseString];
-    BOOL disabled = blocked || ![read(@"enabled") ?: @YES boolValue];
-    BOOL floating = [read(@"floating") ?: @YES boolValue];
+    NSDictionary *policy = SSBallPolicy(NO);
+    BOOL disabled = SSPolicyDisabled(policy);
+    BOOL floating = [policy[@"floating"] boolValue];
     BOOL translucent = CFPreferencesGetAppBooleanValue(CFSTR("ballTransparent"),domain,NULL);
     NSMutableDictionary *settings = [@{@"disabled":@(disabled),
                @"silent":@(![read(@"haptic") ?: @YES boolValue]),
