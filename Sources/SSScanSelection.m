@@ -327,8 +327,8 @@
     _menu.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     _menu.layer.cornerRadius = 13; _menu.layer.cornerCurve = kCACornerCurveContinuous;
     _menu.layer.shadowRadius = 12; _menu.layer.shadowOpacity = .20; _menu.layer.shadowOffset = CGSizeMake(0,3);
-    NSArray *titles = @[@"选词搜索",@"搜索解释",@"复制",@"全选",@"翻译",@"百科",@"网页"];
-    NSArray *actions = @[@(SS17TextSearch),@(SS17TextExplain),@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
+    NSArray *titles = @[@"复制",@"全选",@"翻译",@"百科",@"分享打开"];
+    NSArray *actions = @[@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
     for (NSNumber *key in actions) {
         NSInteger action = key.integerValue;
         if (action == SS17TextTranslate && !_allowsTranslation) continue;
@@ -338,7 +338,7 @@
         button.titleLabel.minimumScaleFactor = .68; button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.accessibilityLabel = titles[action];
         [button setTitle:titles[action] forState:UIControlStateNormal];
-        if (action == SS17TextWeb) button.accessibilityHint = @"在默认浏览器打开网址或搜索选文";
+        if (action == SS17TextWeb) button.accessibilityHint = @"用系统分享面板打开所选网址";
         [button addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(invoke:) forControlEvents:UIControlEventTouchUpInside];
         if (_menu.subviews.count) {
@@ -366,7 +366,7 @@
     CGFloat x = 0, unit = w/(n + 0.8);
     for (NSUInteger i=0; i<n; i++) {
         UIView *button = _menu.subviews[i];
-        CGFloat width = i < 2 ? unit*1.4 : unit;
+        CGFloat width = button.tag == SS17TextWeb ? unit*1.8 : unit;
         button.frame = CGRectMake(x,0,width,h);
         CGFloat pixel = 1.0/MAX(1,self.traitCollection.displayScale);
         [button viewWithTag:750].frame = CGRectMake(0,14,pixel,h-28);

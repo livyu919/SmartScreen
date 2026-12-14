@@ -11,7 +11,7 @@
 @end
 
 typedef NS_ENUM(NSInteger, SS17TextCommand) {
-    SS17TextSearch, SS17TextExplain, SS17TextCopy, SS17TextAll, SS17TextTranslate,
+    SS17TextCopy, SS17TextAll, SS17TextTranslate,
     SS17TextEncyclopedia, SS17TextWeb
 };
 

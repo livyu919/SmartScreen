@@ -20,7 +20,6 @@ static void Reload(void) {
                @"translationButtons":read(@"translationButtons") ?: @YES,
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
                @"copyAfterDrag":@(CFPreferencesGetAppBooleanValue(CFSTR("copyAfterDrag"),domain,NULL)),
-               @"autoSearch":@([read(@"autoSearch") ?: @NO boolValue]),
                @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
                @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];
     if (floating && !disabled && ![SSLocal()[@"excluded"] boolValue]) {

@@ -77,7 +77,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 - (void)copyRecognizedText:(NSString *)text;
 - (void)finishDragCopy:(NSString *)text;
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button;
-- (void)presentCopyBar:(NSURL *)url message:(NSString *)message;
+- (void)presentCopyBar;
 - (void)editImage:(UIImage *)image;
 - (void)closePhoto;
 - (void)showNotice:(NSString *)text success:(BOOL)success;
@@ -108,7 +108,6 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
     UISelectionFeedbackGenerator *_dragFeedback;
     CFTimeInterval _lastDragFeedback;
     UIStackView *_copyBar;
-    BOOL _closeAfterSearch;
     __weak WKWebView *_searchWeb;
     NSUInteger _dragEnd;
     CADisplayLink *_dragScroll;
@@ -436,8 +435,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     _translate.menu = nil;
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
-    NSURL *search = SSBrowserSearchURL(s);
-    if (search) [items addObject:[UIAction actionWithTitle:@"选词搜索" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel openSearchSheet:search title:@"选词搜索"]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
     _actions.enabled = items.count > 0;
     if (!s.length) return;
@@ -1465,21 +1462,13 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     if (_copyBar) return CGRectContainsPoint(_copyBar.frame,point);
     return [super pointInside:point withEvent:event];
 }
-- (void)openCopiedSearch:(NSURL *)url {
-    [self openSearchSheet:url title:@"选词搜索"];
-}
-- (void)presentCopyBar:(NSURL *)url message:(NSString *)message {
+- (void)presentCopyBar {
     [_copyBar removeFromSuperview];
     __weak typeof(self) weak = self;
+    NSString *message = @"已复制";
     UILabel *status = Label(message);
     status.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    status.numberOfLines = 2; status.adjustsFontSizeToFitWidth = YES;
     NSMutableArray *items = [NSMutableArray arrayWithObject:status];
-    if (url) {
-        UIButton *search = Button(@"选词搜索", ^{ [weak openCopiedSearch:url]; });
-        [search setImage:[UIImage systemImageNamed:@"magnifyingglass"] forState:UIControlStateNormal];
-        [items addObject:search];
-    }
     [items addObject:SSHeaderButton(@"关闭提示",@"xmark.circle.fill",^{ [weak removeFromSuperview]; })];
     UIStackView *bar = Row(items); _copyBar = bar;
     bar.spacing = 8; bar.layoutMarginsRelativeArrangement = YES;
@@ -1500,42 +1489,19 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         if (panel && ticket && panel->_copyBar == ticket) [panel removeFromSuperview];
     });
 }
-// Reuse the existing half sheet for confirmation. No query is sent while selecting.
-- (void)confirmInlineSearch:(SS17TextCommand)action text:(NSString *)text {
-    NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!term.length) { [self showNotice:@"请选择文字" success:NO]; return; }
-    BOOL explain = action == SS17TextExplain;
-    NSString *query = explain ? [term stringByAppendingString:@" 是什么意思"] : term;
-    NSURL *url = SSBrowserSearchURL(query);
-    if (!url) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    [self openSearchSheet:url title:explain ? @"搜索解释" : @"选词搜索"];
-}
-- (void)openSelectedWeb:(NSString *)text {
+- (void)shareSelectedWeb:(NSString *)text fromButton:(UIButton *)button {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![self canUseOCR] || !term.length) return;
     BOOL linkLike = NO;
     NSURL *url = SSWebAddress(term, &linkLike);
     if (!url && linkLike) { [self showNotice:@"请只选中一个完整的网页地址" success:NO]; return; }
-    if (!url) url = SSBrowserSearchURL(term);
-    if (!url || url.absoluteString.length > 8000) { [self showNotice:@"选文过长，请缩小范围" success:NO]; return; }
-    __weak typeof(self) weak = self;
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
-        if (opened) [weak removeFromSuperview];
-        else [weak showNotice:@"无法打开网页" success:NO];
-    }];
+    if (!url) { [self showNotice:@"未识别到网址，请用「分享」发送普通文字" success:NO]; return; }
+    if (url.absoluteString.length > 8000) { [self showNotice:@"网址过长" success:NO]; return; }
+    [self shareItem:url fromButton:button];
 }
 - (void)openSearchSheet:(NSURL *)url title:(NSString *)title {
     if (![self canUseOCR] || !url || _sheetView) return;
-    if (_copyBar) {
-        [_copyBar removeFromSuperview]; _copyBar = nil;
-        _closeAfterSearch = YES;
-        _surface.hidden = NO;
-        self.accessibilityViewIsModal = YES;
-    }
-    [self displaySearch:url title:title];
-}
-- (void)displaySearch:(NSURL *)url title:(NSString *)title {
-    if (![self canUseOCR] || !url) return;
+    if (_copyBar) return;
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
@@ -1583,9 +1549,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
             else [self showNotice:@"选文过长，请缩小范围" success:NO];
             break;
         }
-        case SS17TextWeb: [self openSelectedWeb:text]; break;
-        case SS17TextExplain:
-        case SS17TextSearch: [self confirmInlineSearch:action text:text]; break;
+        case SS17TextWeb: [self shareSelectedWeb:text fromButton:button]; break;
         default: break;
     }
 }
@@ -1601,8 +1565,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     if (![self canUseOCR] || !text.length || _copyBar) return;
     [_inlineSelection clearSelection];
     [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text}] options:@{UIPasteboardOptionLocalOnly:@YES}];
-    NSURL *url = SSBrowserSearchURL(text);
-    // The old paste or crop must not reopen the results over the search strip.
+    // Prevent pending recognition from covering the copy notice.
     [_fullTask cancel]; _fullTask = nil;
     [_cropTask cancel]; _cropTask = nil;
     [_notice removeFromSuperview]; _notice = nil;
@@ -1610,15 +1573,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     _surface.hidden = YES; _overview.hidden = YES;
     self.backgroundColor = UIColor.clearColor; self.accessibilityViewIsModal = NO;
     self.pasteConfiguration = nil;
-    [self presentCopyBar:url message:url ? @"已复制" : @"已复制，选文过长或无有效搜索词"];
-    if (url && [SSOptions()[@"autoSearch"] boolValue]) {
-        [_copyBar removeFromSuperview]; _copyBar = nil;
-        _closeAfterSearch = YES; _surface.hidden = NO; self.accessibilityViewIsModal = YES;
-        UIStackView *list = [self searchConfirmationPage:@"已复制"];
-        __weak typeof(self) weak = self;
-        [list addArrangedSubview:Button(@"在半屏中用百度搜索", ^{ [weak displaySearch:url title:@"选词搜索"]; })];
-        [list addArrangedSubview:Label(text)];
-    }
+    [self presentCopyBar];
 }
 - (void)buildToolbar {
     __weak typeof(self) weak = self;
@@ -1628,8 +1583,15 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     });
     _split = SSTool(@"逐字", @"textformat", ^{ [weak splitSelection]; });
     _shareSelection = SSTool(@"分享", @"square.and.arrow.up", ^{ [weak shareSelection]; });
-    _actions = SSTool(@"更多", @"ellipsis.circle", ^{});
-    _actions.showsMenuAsPrimaryAction = YES;
+    _actions = SSTool(@"分享打开", @"globe", ^{
+        SS17Panel *panel = weak;
+        if (!panel) return;
+        NSString *selection = panel.selection;
+        if (!selection.length) { [panel showNotice:@"请先选中网址" success:NO]; return; }
+        [panel shareSelectedWeb:selection fromButton:panel->_actions];
+    });
+    _actions.showsMenuAsPrimaryAction = NO;
+    _actions.accessibilityHint = @"轻点分享网址，长按显示更多操作";
     NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {

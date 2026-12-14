@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-// A nil result permits keyword search only when the selection isn't link-like.
+// Distinguish malformed links from ordinary selections for the share prompt.
 static NSURL *SSWebAddress(NSString *text, BOOL *linkLike) {
     *linkLike = NO;
     NSString *s = [text stringByReplacingOccurrencesOfString:@"[\\u200B\\uFEFF\\u2060]" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0,text.length)];
@@ -33,5 +33,11 @@ static NSURL *SSWebAddress(NSString *text, BOOL *linkLike) {
     }
     NSURLComponents *parts = [NSURLComponents componentsWithString:s];
     if (!parts.host.length || parts.user || parts.password || ![@[@"http",@"https"] containsObject:parts.scheme.lowercaseString]) return nil;
+    // OCR can join the user ID and the artworks tab across a line break.
+    if ([@[@"www.pixiv.net", @"pixiv.net"] containsObject:parts.host.lowercaseString]) {
+        NSString *path = parts.percentEncodedPath;
+        NSString *fixed = [path stringByReplacingOccurrencesOfString:@"^(/(?:[a-z]{2}/)?users/[0-9]+)(?:[lI]|%7[Cc])?(artworks)(?=/|$)" withString:@"$1/$2" options:NSRegularExpressionSearch range:NSMakeRange(0,path.length)];
+        if (![fixed isEqual:path]) parts.percentEncodedPath = fixed;
+    }
     return parts.URL;
 }
