@@ -105,6 +105,12 @@ static BOOL SSCloudActive(UIWindow *w) {
     self.output.textColor = UIColor.secondaryLabelColor;
     self.output.text = @"正在翻译…";
     NSString *engineString = @[@"baidu", @"youdao", @"deepl"][self.engine];
+    CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
+    id enabled = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("onlineTranslation"), domain));
+    id provider = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("translationProvider"), domain));
+    if ((enabled && ![enabled boolValue]) || ![engineString isEqual:provider]) {
+        [self showError:@"第三方翻译已关闭或引擎已更改，请重新打开翻译。"]; return;
+    }
     __weak SSCloudTranslationPanel *weakPanel = self;
     self.cancelRequest = SSCallBroker(@{@"op":@"translate", @"engine":engineString, @"text":self.source}, ^(NSDictionary *response) {
         SSCloudTranslationPanel *panel = weakPanel;

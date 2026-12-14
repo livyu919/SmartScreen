@@ -24,12 +24,24 @@ static NSArray *SSTLabels(NSInteger index) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.activeEngine = NSNotFound;
-    self.title = @"翻译引擎";
+    id saved = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("translationProvider"), CFSTR(APELIN_PACKAGE_ID)));
+    NSUInteger index = [SSTIDs() indexOfObject:saved ?: @"apple"];
+    self.activeEngine = self.selectedEngine = index == NSNotFound ? 0 : index;
+    self.title = @"默认翻译引擎";
     if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController)
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePanel)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refreshSettings)];
-    [self refreshSettings];
+    if (self.activeEngine) [self refreshSettings];
+}
+- (void)setDefaultIndex:(NSInteger)index {
+    CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)SSTIDs()[index], CFSTR(APELIN_PACKAGE_ID));
+    if (!CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) {
+        self.notice = @"默认引擎保存失败，请重试。";
+        return;
+    }
+    self.activeEngine = self.selectedEngine = index;
+    self.notice = nil;
+    notify_post(APELIN_PACKAGE_ID "/changed");
 }
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)refreshSettings {
@@ -51,11 +63,11 @@ static NSArray *SSTLabels(NSInteger index) {
             controller.cancelRequest = nil;
             controller.tableView.allowsSelection = YES;
             controller.navigationItem.rightBarButtonItem.enabled = YES;
-            [controller applyReply:reply];
+            [controller applyReply:reply request:request];
         });
     });
 }
-- (void)applyReply:(NSDictionary *)reply {
+- (void)applyReply:(NSDictionary *)reply request:(NSDictionary *)request {
     if (![reply isKindOfClass:NSDictionary.class]) reply = nil;
     NSString *error = reply[@"error"];
     NSString *engine = reply[@"TranslateEngine"];
@@ -64,9 +76,14 @@ static NSArray *SSTLabels(NSInteger index) {
         self.notice = [error isKindOfClass:NSString.class] && error.length
             ? [@"请求失败：" stringByAppendingString:error] : @"请求失败，请刷新重试。";
     } else {
-        self.activeEngine = self.selectedEngine = index;
-        CFPreferencesSetAppValue(CFSTR("translationProvider"), (__bridge CFStringRef)engine, CFSTR(APELIN_PACKAGE_ID));
-        if (CFPreferencesAppSynchronize(CFSTR(APELIN_PACKAGE_ID))) notify_post(APELIN_PACKAGE_ID "/changed");
+        self.notice = nil;
+        if ([request[@"op"] isEqual:@"save"]) {
+            if ([request[@"remove"] boolValue]) {
+                if ([request[@"engine"] isEqual:SSTIDs()[self.activeEngine]]) [self setDefaultIndex:0];
+            } else if ([request[@"engine"] isEqual:engine]) {
+                [self setDefaultIndex:index];
+            } else self.notice = @"引擎未切换，请重试。";
+        }
         NSMutableSet *configured = [NSMutableSet set];
         for (NSUInteger i = 1; i < SSTIDs().count; i++) {
             for (NSString *key in SSTFields(i)) {
@@ -74,7 +91,6 @@ static NSArray *SSTLabels(NSInteger index) {
             }
         }
         self.configured = configured;
-        self.notice = nil;
     }
     [self.tableView reloadData];
 }
@@ -84,7 +100,7 @@ static NSArray *SSTLabels(NSInteger index) {
     return section ? [SSTNames()[self.selectedEngine] stringByAppendingString:@" · API"] : @"当前使用的引擎带有勾选标记";
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (!section) return self.notice ?: @"Apple 原生翻译无需密钥。选择第三方引擎后，点击下方按钮保存并启用。";
+    if (!section) return self.notice ?: @"Apple Vision 在本机识字。Apple 翻译无需密钥。离线使用请在系统「设置 → 翻译」下载两种语言并开启设备端模式。第三方引擎需保存凭据后设为默认。";
     return @[@"",@"请开通百度通用文本翻译服务。",@"请填写有道智云文本翻译应用的凭据。",@"支持 DeepL API Free 和 Pro。"] [self.selectedEngine];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -100,7 +116,7 @@ static NSArray *SSTLabels(NSInteger index) {
             c.textLabel.text = SSTLabels(i)[ip.row];
             c.detailTextLabel.text = [self.configured containsObject:SSTFields(i)[ip.row]] ? @"已保存" : @"未填写";
         } else {
-            c.textLabel.text = @[@"填写凭据并启用",@"打开官方 API 页面",@"清除此引擎凭据"][ip.row-n];
+            c.textLabel.text = @[@"配置并设为默认",@"打开官方 API 页面",@"清除此引擎凭据"][ip.row-n];
             c.textLabel.textColor = ip.row == n+2 ? UIColor.systemRedColor : self.view.tintColor;
         }
     }
@@ -120,8 +136,13 @@ static NSArray *SSTLabels(NSInteger index) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tableView deselectRowAtIndexPath:ip animated:YES];
     if (!ip.section) {
-        if (ip.row == 0) { [self commitEngine:0 values:@[] remove:NO]; return; }
+        if (ip.row == 0) {
+            [self setDefaultIndex:0];
+            [tableView reloadData];
+            return;
+        }
         self.selectedEngine = ip.row;
+        if (!self.configured) [self refreshSettings];
         [tableView reloadData];
         [tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1] atScrollPosition:UITableViewScrollPositionNone animated:YES];
         return;
@@ -147,7 +168,7 @@ static NSArray *SSTLabels(NSInteger index) {
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:remove ? @"清除" : @"保存并启用" style:remove ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:remove ? @"清除" : @"保存并设为默认" style:remove ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         NSMutableArray *values = [NSMutableArray array];
         for (UITextField *field in weakAlert.textFields) [values addObject:[field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @""];
         if (remove || values.count == (NSUInteger)n) [self commitEngine:i values:values remove:remove];
