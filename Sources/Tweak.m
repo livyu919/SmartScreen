@@ -170,9 +170,22 @@ static BOOL EmptyContainer(CALayer *layer, int depth, int *budget) {
 }
 
 static BOOL HasOverlay(UIWindow *w) {
+    NSArray<UIWindow *> *ordered = nil;
     for (UIWindow *other in w.windowScene.windows) {
         if (other == w || other.windowLevel < w.windowLevel || other.hidden || other.alpha <= 0) continue;
         if (other.layer.animationKeys.count) return YES;
+        if (other.windowLevel == w.windowLevel && other.layer.zPosition <= w.layer.zPosition && !w.layer.animationKeys.count) {
+            // UIApplication documents back-to-front ordering. Use it only to rank
+            // this same-scene pair, never to select the window being scanned.
+            if (!ordered) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                ordered = SSImageViewer(w) ? UIApplication.sharedApplication.windows : @[];
+#pragma clang diagnostic pop
+            }
+            NSUInteger current = [ordered indexOfObjectIdenticalTo:w];
+            if (current != NSNotFound && [ordered indexOfObjectIdenticalTo:other] < current) continue;
+        }
         CGRect rect = [w convertRect:other.bounds fromWindow:other];
         if (other.clipsToBounds && !CGRectIntersectsRect(rect, w.bounds)) continue;
         int budget = 128;
@@ -197,7 +210,7 @@ static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
     if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || ![options[@"floating"] boolValue]) return @"当前应用已停用识屏";
     if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) return @"请先收起键盘";
-    if (HasOverlay(w)) return @"有其他窗口，请收起键盘或浮层后重试";
+    if (HasOverlay(w)) return @"当前页面有其他窗口遮挡，请关闭后重试";
     for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
         if (UnsafeName(vc) && !SSSeparateSurface(vc,isolated)) return SurfaceReason(vc);
         if ([vc isKindOfClass:UIAlertController.class]) return @"请关闭弹窗后重试";
