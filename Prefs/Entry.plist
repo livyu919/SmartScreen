@@ -4,5 +4,6 @@
 <key>detail</key><string>SS17RootController</string>
 <key>cell</key><string>PSLinkCell</string>
 <key>isController</key><true/>
+<key>icon</key><string>icon.png</string>
 <key>label</key><string>智慧识屏</string>
 </dict></dict></plist>
