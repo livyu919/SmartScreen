@@ -8,12 +8,13 @@ static inline NSDictionary *SSBallPolicy(BOOL fromSettings) {
     NSString *path = SSPolicyPath();
     if (!fromSettings && path) {
         NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil];
-        if ([saved[@"enabled"] isKindOfClass:NSNumber.class] && [saved[@"floating"] isKindOfClass:NSNumber.class]) return @{@"enabled":saved[@"enabled"], @"floating":saved[@"floating"]};
+        if ([saved[@"enabled"] isKindOfClass:NSNumber.class] && [saved[@"floating"] isKindOfClass:NSNumber.class]) return @{@"enabled":saved[@"enabled"], @"floating":saved[@"floating"], @"actra":@([saved[@"actra"] isKindOfClass:NSNumber.class] && [saved[@"actra"] boolValue])};
     }
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     id enabled = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"),domain));
     id floating = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("floating"),domain));
-    return @{@"enabled":enabled ?: @YES, @"floating":floating ?: @YES};
+    id actra = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("actra"),domain));
+    return @{@"actra":actra ?: @NO, @"enabled":enabled ?: @YES, @"floating":floating ?: @YES};
 }
 static inline BOOL SSWriteBallPolicy(void) {
     NSString *path = SSPolicyPath();

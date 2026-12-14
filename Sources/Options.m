@@ -20,7 +20,7 @@ static void Reload(void) {
                @"dragHaptic":@([read(@"dragHaptic") ?: @YES boolValue]),
                @"copyAfterDrag":@(CFPreferencesGetAppBooleanValue(CFSTR("copyAfterDrag"),domain,NULL)),
                @"ballEdgePercent":@(SSEdgePercent(read(@"ballEdgePercent"))),
-               @"ballTransparent":@(translucent), @"floating":@(floating)} mutableCopy];
+               @"ballTransparent":@(translucent), @"floating":@(floating), @"actra":policy[@"actra"] ?: @NO} mutableCopy];
     if (floating && !disabled) {
         NSDictionary *appearance = SSReadBallSnapshot();
         id style = appearance[@"ballStyle"] ?: read(@"ballStyle");

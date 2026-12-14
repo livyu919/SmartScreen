@@ -6,6 +6,7 @@
 #import "SSMediaGeometry.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "../Shared/SSBallPolicy.h"
+#import <notify.h>
 #import <Vision/Vision.h>
 #import <WebKit/WebKit.h>
 #import <os/log.h>
@@ -209,7 +210,7 @@ static BOOL SSKeyboardOverlaps(UIWindow *w) {
 static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     NSDictionary *options = SSOptions();
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
-    if ([options[@"disabled"] boolValue] || ![options[@"floating"] boolValue]) return @"识屏已停用";
+    if ([options[@"disabled"] boolValue] || (![options[@"floating"] boolValue] && ![options[@"actra"] boolValue])) return @"识屏已停用";
     if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) return @"请先收起键盘";
     if (HasOverlay(w)) return @"当前页面有其他窗口遮挡，请关闭后重试";
     for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
@@ -498,6 +499,11 @@ static UIPanGestureRecognizer *SSBallPan;
     }
     [owners addObject:self];
     NSDictionary *p = SSOptions();
+    if (![p[@"disabled"] boolValue] && ![p[@"floating"] boolValue] && [p[@"actra"] boolValue]) {
+        [self removeBallOnly];
+        [_panel resumePhotoExportIfNeeded];
+        return;
+    }
     if ([p[@"disabled"] boolValue] || ![p[@"floating"] boolValue]) {
         [self detachBall];
         if ([p[@"disabled"] boolValue] || _panel.hidden) { [_panel removeFromSuperview]; _panel = nil; }
@@ -980,6 +986,38 @@ static void CheckForegroundWindows(void) {
     ClockStage(found ? "attached" : "no-foreground-window");
 }
 
+// Only listen while active: do not replay a press after switching apps.
+static void SSActraListen(BOOL active) {
+    static int token = -1;
+    if (token != -1) { notify_cancel(token); token = -1; }
+    if (!active || ![SSOptions()[@"actra"] boolValue]) return;
+    int result = notify_register_dispatch(APELIN_PACKAGE_ID "/actra.scan.v1", &token, dispatch_get_main_queue(), ^(int t){
+        if (t != token) return;
+        UIApplication *app = UIApplication.sharedApplication;
+        if (app.applicationState != UIApplicationStateActive || !app.protectedDataAvailable) return;
+        NSDictionary *p = SSBallPolicy(NO);
+        if (![p[@"enabled"] boolValue] || ![p[@"actra"] boolValue]) return;
+        UIWindow *target = nil;
+        for (UIScene *s in app.connectedScenes) {
+            if (s.activationState != UISceneActivationStateForegroundActive || ![s isKindOfClass:UIWindowScene.class]) continue;
+            UIWindow *w = ((UIWindowScene *)s).keyWindow;
+            if (!w || !Active(w) || !SSPortraitWindow(w)) continue;
+            if (target) return;
+            target = w;
+        }
+        if (!target || SSPhotoExportActive(target.windowScene) || SSOwnsPanel(target)) return;
+        SSAttachWindow(target);
+        SS17Edge *edge = objc_getAssociatedObject(target,&edgeKey);
+        if (!edge || edge.view != target || edge.requests || edge.imageScanActive || edge.panel.superview) return;
+        static NSTimeInterval last;
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (now-last < 0.6) return;
+        last = now;
+        [edge scanWindow]; // retains PageBlock checks and the original OCR flow
+    });
+    if (result != NOTIFY_STATUS_OK) token = -1;
+}
+
 __attribute__((constructor)) static void TweakInitialize(void) {
     os_log(TweakLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
     @autoreleasepool {
@@ -997,7 +1035,7 @@ __attribute__((constructor)) static void TweakInitialize(void) {
         }
         if ([bid hasPrefix:@"com.apple."] && ([bid containsString:@"keyboard"] || [bid containsString:@"textinput"] || [bid containsString:@"inputmethod"] || [process containsString:@"keyboard"] || [process containsString:@"textinput"])) return;
         NSDictionary *startup = SSBallPolicy(NO);
-        if (![startup[@"enabled"] boolValue] || ![startup[@"floating"] boolValue]) return;
+        if (![startup[@"enabled"] boolValue] || (![startup[@"floating"] boolValue] && ![startup[@"actra"] boolValue])) return;
         // QQ manages its own forwarding overlays. Observe scene/window events only.
         if (![bid isEqualToString:@"com.tencent.mqq"]) {
             MSHookMessageEx(UIWindow.class,@selector(layoutSubviews),(IMP)SSWindowLayout,(IMP *)&SSOriginalLayout);
@@ -1017,6 +1055,12 @@ __attribute__((constructor)) static void TweakInitialize(void) {
                     });
                 }];
             }
+            for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification, @"SS17RefreshButton"]) {
+                [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+                    SSActraListen(![n.name isEqual:UIApplicationWillResignActiveNotification] && UIApplication.sharedApplication.applicationState == UIApplicationStateActive);
+                }];
+            }
+            SSActraListen(UIApplication.sharedApplication.applicationState == UIApplicationStateActive);
             CheckForegroundWindows();
         });
     }

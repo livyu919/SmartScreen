@@ -15,7 +15,7 @@ static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, domain);
     if (!CFPreferencesAppSynchronize(domain)) return NO;
-    if ([@[@"enabled",@"floating"] containsObject:key] && !SSWriteBallPolicy()) return NO;
+    if ([@[@"enabled",@"floating",@"actra"] containsObject:key] && !SSWriteBallPolicy()) return NO;
     BOOL synced = !([key isEqual:@"ballStyle"] || [key isEqual:@"ballTransparent"]) || SSWriteBallSnapshot();
     notify_post(APELIN_PACKAGE_ID "/changed");
     return synced;
@@ -251,7 +251,7 @@ static NSData *SSBallThumbnail(NSURL *url) {
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)row {
     NSString *key = [row propertyForKey:@"key"];
-    if (![@[@"enabled", @"floating", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key]) return;
+    if (![@[@"enabled", @"floating", @"actra", @"haptic", @"translationButtons", @"dragHaptic", @"copyAfterDrag"] containsObject:key]) return;
     if (![value isKindOfClass:NSNumber.class] && ![value isKindOfClass:NSString.class]) return;
     value = @([value boolValue]);
     if (!SSStoreSetting(key,value)) [self apiNotice:@"设置同步失败，请稍后重试"];
