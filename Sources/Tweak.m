@@ -537,11 +537,11 @@ static UIPanGestureRecognizer *SSBallPan;
     if (_ball.superview != container) {
         CGFloat offset = _dockY.constant;
         [container addSubview:_ball];
-        UILayoutGuide *safe = w.safeAreaLayoutGuide;
+        UILayoutGuide *safe = container.safeAreaLayoutGuide;
         _dockY = [_ball.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
         _dockY.priority = 750;
         _dockY.constant = offset;
-        NSLayoutConstraint *aboveKeyboard = [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:w.keyboardLayoutGuide.topAnchor constant:-6];
+        NSLayoutConstraint *aboveKeyboard = [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:container.keyboardLayoutGuide.topAnchor constant:-6];
         aboveKeyboard.priority = 999;
         [NSLayoutConstraint activateConstraints:@[_dockY,aboveKeyboard,
             [_ball.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:6], [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-6]]];
@@ -562,7 +562,8 @@ static UIPanGestureRecognizer *SSBallPan;
     // Both offsets are zero when half the ball is tucked away.
     _dockedLeft = !right;
     CGFloat inset = SSEdgeInset(_edgePercent);
-    NSLayoutXAxisAnchor *side = right ? w.rightAnchor : w.leftAnchor;
+    UIView *container = _ball.superview;
+    NSLayoutXAxisAnchor *side = right ? container.rightAnchor : container.leftAnchor;
     _dockX.active = NO;
     _dockX = [_ball.centerXAnchor constraintEqualToAnchor:side constant:right ? -inset : inset];
     _dockX.active = YES;
@@ -570,8 +571,9 @@ static UIPanGestureRecognizer *SSBallPan;
 - (void)moveBall:(UIPanGestureRecognizer *)pan {
     UIWindow *w = self.view;
     if (!w || !_ball || pan.view != _ball || _ball.window != w || SSBallHost != self) return;
-    CGRect r = w.safeAreaLayoutGuide.layoutFrame;
-    CGPoint pt = [pan locationInView:w];
+    UIView *container = _ball.superview;
+    CGRect r = container.safeAreaLayoutGuide.layoutFrame;
+    CGPoint pt = [pan locationInView:container];
     if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
         _dockY.constant = _dragStartY;
         [self dockRight:!_dockedLeft];
@@ -580,18 +582,18 @@ static UIPanGestureRecognizer *SSBallPan;
     if (pan.state == UIGestureRecognizerStateBegan) {
         _dragStartY = _dockY.constant;
         _dockX.active = NO;
-        _dockX = [_ball.centerXAnchor constraintEqualToAnchor:w.leftAnchor];
+        _dockX = [_ball.centerXAnchor constraintEqualToAnchor:container.leftAnchor];
         _dockX.active = YES;
     }
-    _dockX.constant = MAX(23, MIN(w.bounds.size.width-23, pt.x-CGRectGetMinX(w.bounds)));
+    _dockX.constant = MAX(23, MIN(container.bounds.size.width-23, pt.x-CGRectGetMinX(container.bounds)));
     CGFloat limit = MAX(0,r.size.height/2-31);
     _dockY.constant = MAX(-limit,MIN(limit,pt.y-CGRectGetMidY(r)));
     if (pan.state == UIGestureRecognizerStateEnded) {
-        [w layoutIfNeeded];
-        [self dockRight:pt.x >= CGRectGetMidX(w.bounds)];
+        [container layoutIfNeeded];
+        [self dockRight:pt.x >= CGRectGetMidX(container.bounds)];
         if (!UIAccessibilityIsReduceMotionEnabled()) {
             [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:^{
-                [w layoutIfNeeded];
+                [container layoutIfNeeded];
             } completion:nil];
         }
     }
