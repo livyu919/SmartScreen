@@ -108,6 +108,7 @@ static void SSAccept(xpc_connection_t peer) {
         if (token.val[1] != geteuid() || token.val[3] != getuid() || (pid_t)token.val[5] <= 0) { respond(SSError(@"调用者身份无效")); return; }
         NSDictionary *body = SSDecode(event);
         id op = body[@"op"];
+        if ([op isEqual:@"ping"]) { respond(@{@"pong":@YES}); return; }
         BOOL status = [op isEqual:@"status"], save = [op isEqual:@"save"], translate = [op isEqual:@"translate"];
         if (!status && !save && !translate) { respond(SSError(@"无效的请求")); return; }
         if (save && !SSIsPreferences(token)) { respond(SSError(@"仅允许系统设置保存配置")); return; }

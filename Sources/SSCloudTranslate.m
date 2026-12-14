@@ -12,6 +12,7 @@ static BOOL SSCloudActive(UIWindow *w) {
 @interface SSCloudTranslationPanel : UIViewController
 @property(nonatomic,weak) UIWindow *origin;
 @property(nonatomic) BOOL closed;
+@property(nonatomic) uint64_t brokerFlags;
 @property(nonatomic) SSCloudEngine engine;
 @property(nonatomic,copy) NSString *source, *result;
 @property(nonatomic,strong) UITextView *output;
@@ -66,6 +67,31 @@ static BOOL SSCloudActive(UIWindow *w) {
         self.navigationController.visibleViewController == self && !self.navigationController.presentedViewController && !self.navigationController.isBeingDismissed;
 }
 - (void)review {
+    if (self.closed || self.cancelRequest) return;
+    self.navigationItem.rightBarButtonItem = nil;
+    self.output.textColor = UIColor.secondaryLabelColor;
+    self.output.text = @"正在检查本机翻译连接…";
+    [self checkConnection:XPC_CONNECTION_MACH_SERVICE_PRIVILEGED previous:nil];
+}
+- (void)checkConnection:(uint64_t)flags previous:(NSString *)previous {
+    __weak SSCloudTranslationPanel *weakPanel = self;
+    self.cancelRequest = SSCallBrokerWithFlags(@{@"op":@"ping"}, flags, ^(NSDictionary *reply) {
+        SSCloudTranslationPanel *panel = weakPanel;
+        if (!panel || panel.closed) return;
+        panel.cancelRequest = nil;
+        if ([reply[@"pong"] isEqual:@YES]) {
+            panel.brokerFlags = flags;
+            [panel confirmProvider];
+            return;
+        }
+        NSString *error = [reply[@"error"] isKindOfClass:NSString.class] ? reply[@"error"] : @"本机服务版本不匹配";
+#if APELIN_BOOTSTRAP_ROOTHIDE
+        if (flags) { [panel checkConnection:0 previous:error]; return; }
+#endif
+        [panel showError:[NSString stringWithFormat:@"未发送选文。%@%@", previous ? [previous stringByAppendingString:@"。\n"] : @"", error]];
+    });
+}
+- (void)confirmProvider {
     self.output.textColor = UIColor.secondaryLabelColor;
     self.output.text = [NSString stringWithFormat:@"将上方原文发送给%@。方向为自动识别 → 简体中文。服务商可能扣减额度或收费。", self.title];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"确认发送" style:UIBarButtonItemStylePlain target:self action:@selector(translateNow)];
@@ -111,7 +137,7 @@ static BOOL SSCloudActive(UIWindow *w) {
         [self showError:@"默认引擎已更改，请重新打开翻译。"]; return;
     }
     __weak SSCloudTranslationPanel *weakPanel = self;
-    self.cancelRequest = SSCallBroker(@{@"op":@"translate", @"engine":engineString, @"text":self.source}, ^(NSDictionary *response) {
+    self.cancelRequest = SSCallBrokerWithFlags(@{@"op":@"translate", @"engine":engineString, @"text":self.source}, self.brokerFlags, ^(NSDictionary *response) {
         SSCloudTranslationPanel *panel = weakPanel;
         panel.cancelRequest = nil;
         if (![panel canAct]) return;
