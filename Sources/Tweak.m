@@ -364,6 +364,12 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
 }
 static __weak SS17Edge *SSBallHost;
 static UIButton *SSSharedBall;
+// Leave QQ's window-level menus and forwarding overlays above the ball.
+static UIView *SSBallContainer(UIWindow *window) {
+    if (![NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"]) return window;
+    UIView *root = window.rootViewController.viewIfLoaded;
+    return root.window == window && !root.hidden ? root : nil;
+}
 static UIPanGestureRecognizer *SSBallPan;
 - (void)cancelScan {
     ++_keyboardGeneration;
@@ -503,6 +509,8 @@ static UIPanGestureRecognizer *SSBallPan;
         _ball.hidden = YES;
         return;
     }
+    UIView *container = SSBallContainer(w);
+    if (!container) { [self detachBall]; return; }
     if (!_ball) {
         [SSBallHost detachBall];
         if (!SSSharedBall) {
@@ -525,9 +533,9 @@ static UIPanGestureRecognizer *SSBallPan;
     NSInteger percent = SSEdgePercent(p[@"ballEdgePercent"]);
     BOOL changed = percent != _edgePercent;
     _edgePercent = percent;
-    if (_ball.superview != w) {
+    if (_ball.superview != container) {
         CGFloat offset = _dockY.constant;
-        [w addSubview:_ball];
+        [container addSubview:_ball];
         UILayoutGuide *safe = w.safeAreaLayoutGuide;
         _dockY = [_ball.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
         _dockY.priority = 750;
@@ -544,12 +552,12 @@ static UIPanGestureRecognizer *SSBallPan;
         SSStyleBall(self.ball,p[@"ballStyle"],p[@"ballImage"],[p[@"ballTransparent"] boolValue]);
         self.ball.hidden = NO;
         [self.ball layoutIfNeeded];
-        if (w.subviews.lastObject != self.ball) [w bringSubviewToFront:self.ball];
+        if (container == w && w.subviews.lastObject != self.ball) [w bringSubviewToFront:self.ball];
     }];
 }
 - (void)dockRight:(BOOL)right {
     UIWindow *w = self.view;
-    if (!w || _ball.superview != w) return;
+    if (!w || _ball.window != w) return;
     // Both offsets are zero when half the ball is tucked away.
     _dockedLeft = !right;
     CGFloat inset = SSEdgeInset(_edgePercent);
@@ -560,7 +568,7 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (void)moveBall:(UIPanGestureRecognizer *)pan {
     UIWindow *w = self.view;
-    if (!w || !_ball || pan.view != _ball || _ball.superview != w || SSBallHost != self) return;
+    if (!w || !_ball || pan.view != _ball || _ball.window != w || SSBallHost != self) return;
     CGRect r = w.safeAreaLayoutGuide.layoutFrame;
     CGPoint pt = [pan locationInView:w];
     if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
@@ -589,7 +597,7 @@ static UIPanGestureRecognizer *SSBallPan;
 }
 - (BOOL)ownsVisibleBall {
     UIWindow *w = self.view;
-    return _ball && SSBallHost == self && !_ball.hidden && _ball.superview == w &&
+    return _ball && SSBallHost == self && !_ball.hidden && _ball.window == w &&
         !_panel.superview && SSPortraitWindow(w) && Active(w) && w.windowScene.keyWindow == w;
 }
 - (void)resumeKeyboardScan:(NSUInteger)generation attempts:(NSUInteger)attempts {
@@ -909,7 +917,7 @@ static void SSWindowAdded(UIWindow *w, SEL sel, UIView *child) {
         SS17Edge *current = objc_getAssociatedObject(window,&edgeKey);
         if (current.panel.superview || current.requests || current.imageScanActive || current.hint.superview) return;
         if (!current) SSAttachWindow(window);
-        else if (!current.ball || current.ball.hidden || window.subviews.lastObject != current.ball) [current refreshButton];
+        else if (!current.ball || current.ball.hidden || (current.ball.superview == window && window.subviews.lastObject != current.ball)) [current refreshButton];
     });
 }
 
@@ -926,7 +934,8 @@ static void SSWindowLayout(UIWindow *w, SEL sel) {
     NSNumber *previous = objc_getAssociatedObject(w, &SSWindowLayoutStateKey);
     if (previous && previous.unsignedIntegerValue == state) {
         UIButton *ball = edge.ball;
-        BOOL needsBall = !ball || ball.hidden || ball.superview != w;
+        UIView *container = SSBallContainer(w);
+        BOOL needsBall = container && (!ball || ball.hidden || ball.superview != container);
         if (needsBall && w.windowScene.keyWindow == w && !edge.imageScanActive && !edge.panel.superview &&
             !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && Active(w)) {
             [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(refreshButton) object:nil];
