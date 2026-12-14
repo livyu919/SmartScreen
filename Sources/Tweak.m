@@ -116,7 +116,7 @@ static NSString *SurfaceReason(id obj) {
     return @"页面受保护，已停止识屏";
 }
 
-// 0: ordinary scan, 1: isolated subtree, 2: Douyin playback via UIKit only.
+// 0: ordinary scan, 1: isolated subtree, 2: playback via UIKit only.
 static const NSInteger SSPlayback = 2;
 static BOOL SSSeparateSurface(id obj, NSInteger isolated) {
     if (!isolated) return NO;
@@ -688,7 +688,9 @@ static UIPanGestureRecognizer *SSBallPan;
         target = list ?: w;
         budget = 6000;
         blockReason = list ? LayerBlock(list.layer,&budget,0,NO) : PageBlock(w,NO);
-        if (douyin && !list && blockReason) {
+        // Retry full-window OCR with playback layers allowed in every host.
+        // PageBlock still checks sensitive content, web views and remote surfaces.
+        if (!list && blockReason) {
             blockReason = PageBlock(w,SSPlayback);
             playback = !blockReason;
         }
