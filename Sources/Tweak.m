@@ -116,14 +116,20 @@ static NSString *SurfaceReason(id obj) {
     return @"页面受保护，已停止识屏";
 }
 
-static BOOL SSSeparateSurface(id obj, BOOL isolated) {
+// 0: ordinary scan, 1: isolated subtree, 2: Douyin playback via UIKit only.
+static const NSInteger SSPlayback = 2;
+static BOOL SSSeparateSurface(id obj, NSInteger isolated) {
     if (!isolated) return NO;
     NSString *s = NSStringFromClass([obj class]).lowercaseString;
     for (NSString *key in @[@"secure",@"password",@"passcode",@"payment",@"login",@"protected",@"remoteview"])
         if ([s containsString:key]) return NO;
+    if (isolated == SSPlayback) {
+        if ([s containsString:@"webview"] || [s containsString:@"wkcontent"]) return NO;
+        return [s containsString:@"avplayer"] || [s containsString:@"samplebuffer"] || [s containsString:@"metallayer"];
+    }
     return YES;
 }
-static NSString *LayerBlock(CALayer *layer, int *budget, int depth, BOOL isolated) {
+static NSString *LayerBlock(CALayer *layer, int *budget, int depth, NSInteger isolated) {
     if (layer.hidden || layer.opacity == 0) return nil;
     if (--*budget < 0 || depth > 100) return @"页面层级过多，无法完成安全检查";
     if (UnsafeName(layer) && !SSSeparateSurface(layer,isolated)) return SurfaceReason(layer);
@@ -186,7 +192,7 @@ static BOOL SSKeyboardOverlaps(UIWindow *w) {
 }
 
 #import "VisibleText.h"
-static NSString *PageBlock(UIWindow *w, BOOL isolated) {
+static NSString *PageBlock(UIWindow *w, NSInteger isolated) {
     NSDictionary *options = SSOptions();
     if (!Active(w) || !SSPortraitWindow(w) || w.windowScene.keyWindow != w) return @"窗口暂不可用";
     if ([options[@"disabled"] boolValue] || [options[@"excluded"] boolValue] || ![options[@"floating"] boolValue]) return @"当前应用已停用识屏";
@@ -199,8 +205,8 @@ static NSString *PageBlock(UIWindow *w, BOOL isolated) {
     int budget = 6000;
     return LayerBlock(w.layer, &budget, 0, isolated);
 }
-static BOOL SSValidTarget(UIWindow *w, UIView *target) {
-    if (PageBlock(w,target != w)) return NO;
+static BOOL SSValidTarget(UIWindow *w, UIView *target, BOOL playback) {
+    if (PageBlock(w,playback ? SSPlayback : (target != w))) return NO;
     if (target == w) return YES;
     int budget = 6000;
     return target && target.window == w && SSFront(target,w) && !LayerBlock(target.layer,&budget,0,NO);
@@ -625,15 +631,21 @@ static UIPanGestureRecognizer *SSBallPan;
     UIWindow *w = self.view;
     NSString *blockReason = PageBlock(w,YES);
     UIView *target = w;
+    BOOL playback = NO;
+    BOOL douyin = [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"];
     if (!blockReason) {
         int budget = 6000;
-        UIView *list = [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"] ? SSFind(w,w,YES,&budget,0) : nil;
+        UIView *list = douyin ? SSFind(w,w,YES,&budget,0) : nil;
         budget = 6000;
         WKWebView *web = list ? nil : SSMainWeb(w,_ball);
         if (web) { [self scanArticle:web]; return; }
         target = list ?: w;
         budget = 6000;
         blockReason = list ? LayerBlock(list.layer,&budget,0,NO) : PageBlock(w,NO);
+        if (douyin && !list && blockReason) {
+            blockReason = PageBlock(w,SSPlayback);
+            playback = !blockReason;
+        }
     }
     if (blockReason) {
         ClockStage("page-blocked");
@@ -658,14 +670,14 @@ static UIPanGestureRecognizer *SSBallPan;
         ok = [target drawViewHierarchyInRect:destination afterScreenUpdates:YES];
     }];
     if (generation != _keyboardGeneration) return;
-    if (!ok || !image.CGImage || !SSValidTarget(w,target)) {
+    if ((!ok && !playback) || !image.CGImage || !SSValidTarget(w,target,playback)) {
         _imageScanActive = NO;
         [self refreshButton];
         ClockStage("render-stopped"); [self hint:@"页面绘制未完成，请稍后重试"]; return;
     }
     NSMutableArray<NSValue *> *regions = [NSMutableArray array];
     int imageBudget = 6000;
-    if (target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
+    if (!playback && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
     ClockStage("ocr-start");
@@ -737,7 +749,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.requests = nil;
             UIWindow *window = (UIWindow *)edge.view;
             [edge.hint removeFromSuperview];
-            if (!SSValidTarget(window,target) || !CGRectEqualToRect(scanFrame,[target convertRect:visible toView:window]) || !CGRectEqualToRect(bounds,target.bounds) || !CGRectEqualToRect(visible,CGRectIntersection(bounds,[target convertRect:window.bounds fromView:window]))) {
+            if (!SSValidTarget(window,target,playback) || !CGRectEqualToRect(scanFrame,[target convertRect:visible toView:window]) || !CGRectEqualToRect(bounds,target.bounds) || !CGRectEqualToRect(visible,CGRectIntersection(bounds,[target convertRect:window.bounds fromView:window]))) {
                 edge.imageScanActive = NO;
                 [edge refreshButton];
                 [edge hint:@"窗口状态已改变，请重新识屏"];
@@ -750,7 +762,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.imageScanActive = NO;
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
-                CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];
+                CGRect region = target == window && !playback ? CGRectNull : [panel convertRect:scanFrame fromView:window];
                 [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];
             } else {
