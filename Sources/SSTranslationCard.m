@@ -1,4 +1,5 @@
 #import "SSTranslationCard.h"
+#import "SSNativeTranslation.h"
 #import "SSTranslationTask.h"
 #import "../Prefs/SSKeys.h"
 #import <AVFoundation/AVFoundation.h>
@@ -184,7 +185,7 @@ static UIButton *SSCardButton(NSString *title, NSString *icon, void (^tap)(UIBut
     [_scroll setContentOffset:CGPointZero animated:NO];
     __weak typeof(self) weak = self;
     NSString *service = SSEngineTitle(_engine);
-    UISegmentedControl *selector = [[UISegmentedControl alloc] initWithItems:@[@"iOS 在线",@"百度",@"有道",@"DeepL",@"本机"]];
+    UISegmentedControl *selector = [[UISegmentedControl alloc] initWithItems:@[@"系统半屏",@"百度",@"有道",@"DeepL",@"本机"]];
     selector.selectedSegmentIndex = _engine;
     selector.accessibilityLabel = @"本次翻译引擎";
     [selector addAction:[UIAction actionWithHandler:^(UIAction *a){
@@ -192,6 +193,21 @@ static UIButton *SSCardButton(NSString *title, NSString *icon, void (^tap)(UIBut
         [weak chooseEngine:(SSOnlineEngine)index];
     }] forControlEvents:UIControlEventValueChanged];
     [_list addArrangedSubview:selector];
+    if (_engine == SSEngineApple) {
+        UITextView *text = [UITextView new];
+        text.editable = NO;
+        text.selectable = YES;
+        text.text = _original;
+        text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        [text.heightAnchor constraintEqualToConstant:90].active = YES;
+        [_list addArrangedSubview:text];
+        UILabel *note = SSCardLabel(@"仅将选文交给 Apple。语言方向可在系统面板中调整，可能使用网络。",14,UIColor.secondaryLabelColor);
+        [_list addArrangedSubview:note];
+        [_list addArrangedSubview:SSCardButton(@"打开 Apple 翻译半屏",nil,^(__unused UIButton *button){
+            if ([weak valid] && !SSOpenNativeTranslation(text)) note.text = @"请长按上方原文，在系统选区菜单点「翻译」。";
+        })];
+        return;
+    }
     UILabel *from = SSCardLabel(_chinese ? @"原文 · 英语" : @"原文 · 中文",13,UIColor.secondaryLabelColor);
     UIButton *swap = SSCardButton(@" 切换方向",@"arrow.left.arrow.right",^(__unused UIButton *button){
         SS17TranslationCard *card = weak;

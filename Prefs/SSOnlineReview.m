@@ -1,4 +1,5 @@
 #import "SSOnlineReview.h"
+#import "../Sources/SSNativeTranslation.h"
 #import "../Sources/SSOnlineTranslation.h"
 #import "../Sources/SSTranslationTask.h"
 
@@ -104,6 +105,10 @@ static UIButton *SSReviewButton(NSString *name, id target, SEL action) {
     if (_task) { [self complete:nil error:@"已取消，已发出的请求可能计费。"]; return; }
     if (![self available]) { _note.text = @"请核对当前引擎或窗口状态。"; return; }
     _result.text = @"";
+    if (_engine == SSEngineApple) {
+        if (!SSOpenNativeTranslation(_source)) _note.text = @"请长按例句，在系统选区菜单点「翻译」。";
+        return;
+    }
     _task = [[SS17TranslationTask alloc] initWithWindow:self.view.window engine:_engine];
     [self refreshActions];
     __weak typeof(self) weak = self;

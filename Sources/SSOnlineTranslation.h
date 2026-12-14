@@ -15,7 +15,7 @@ static inline BOOL SSIsAPI(SSOnlineEngine engine) {
 }
 static inline NSString *SSEngineTitle(SSOnlineEngine engine) {
     switch (engine) {
-        case SSEngineApple: return @"iOS 在线翻译";
+        case SSEngineApple: return @"Apple 原生翻译半屏";
         case SSEngineBaidu: return @"百度翻译";
         case SSEngineYoudao: return @"有道智云";
         case SSEngineDeepL: return @"DeepL";
