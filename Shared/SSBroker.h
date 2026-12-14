@@ -9,7 +9,13 @@ static inline dispatch_block_t SSCallBroker(NSDictionary *body, void (^callback)
     dispatch_queue_t queue = dispatch_queue_create("com.user.smartscreen.broker-client", DISPATCH_QUEUE_SERIAL);
     typedef xpc_connection_t (*CreateConnection)(const char *, dispatch_queue_t, uint64_t);
     CreateConnection create = (CreateConnection)dlsym(RTLD_DEFAULT, "xpc_connection_create_mach_service");
-    xpc_connection_t connection = create ? create("com.user.smartscreen.translate", queue, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED) : nil;
+    uint64_t flags = XPC_CONNECTION_MACH_SERVICE_PRIVILEGED;
+#if APELIN_BOOTSTRAP_ROOTHIDE
+    // The daemon lives in user/501. Keep the working privileged path in Settings,
+    // the only client that submits credentials.
+    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Preferences"] && ![body[@"op"] isEqual:@"save"]) flags = 0;
+#endif
+    xpc_connection_t connection = create ? create("com.user.smartscreen.translate", queue, flags) : nil;
     if (!encoded || !connection) {
         dispatch_async(dispatch_get_main_queue(), ^{ callback(@{@"error":@"无法连接本机翻译服务"}); });
         return ^{};
@@ -33,6 +39,7 @@ static inline dispatch_block_t SSCallBroker(NSDictionary *body, void (^callback)
         id result = bytes && length <= 262144 ? [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL] : nil;
         finish([result isKindOfClass:NSDictionary.class] ? result : @{@"error":@"本机翻译服务不可用或回复无效。"});
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 22 * NSEC_PER_SEC),queue,^{ finish(@{@"error":@"本机翻译服务响应超时。"}); });
+    int64_t timeout = [body[@"op"] isEqual:@"status"] ? 2 : 22;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeout * NSEC_PER_SEC),queue,^{ finish(@{@"error":@"本机翻译服务响应超时。"}); });
     return ^{ dispatch_async(queue, ^{ finish(nil); }); };
 }
