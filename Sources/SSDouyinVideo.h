@@ -64,7 +64,46 @@ static AVAsset *SSDYAsset(id source) {
 @implementation SS17Movie
 - (void)dealloc { if (_url) [NSFileManager.defaultManager removeItemAtURL:_url error:nil]; }
 @end
-static void SSDYPrepare(AVAsset *asset, void (^done)(SS17Movie *,NSString *)) {
+typedef void (^SSDYResult)(SS17Movie *,NSString *);
+static NSString *SSDYFailure(NSString *stage, NSError *error) {
+    if (!error) return stage;
+    NSError *cause = error.userInfo[NSUnderlyingErrorKey];
+    return cause ? [NSString stringWithFormat:@"%@（%ld / %ld）",stage,(long)error.code,(long)cause.code] : [NSString stringWithFormat:@"%@（%ld）",stage,(long)error.code];
+}
+static void SSDYLocalRetry(AVAsset *asset, NSError *original, SSDYResult finish) {
+    NSURL *url = [asset isKindOfClass:AVURLAsset.class] ? ((AVURLAsset *)asset).URL : nil;
+    if (![url.scheme.lowercaseString isEqual:@"https"] || [url.pathExtension.lowercaseString isEqual:@"m3u8"]) {
+        finish(nil,SSDYFailure(@"视频导出失败",original)); return;
+    }
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.HTTPShouldSetCookies = NO;
+    config.URLCredentialStorage = nil;
+    config.timeoutIntervalForRequest = 30;
+    config.timeoutIntervalForResource = 180;
+    NSURLSession *client = [NSURLSession sessionWithConfiguration:config];
+    NSURLSessionDownloadTask *task = [client downloadTaskWithURL:url completionHandler:^(NSURL *file, NSURLResponse *response, NSError *error){
+        NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+        if (error || !file) { finish(nil,SSDYFailure(@"视频下载失败",error)); return; }
+        if (status != 200) { finish(nil,[NSString stringWithFormat:@"视频下载失败（HTTP %ld）",(long)status]); return; }
+        SS17Movie *local = [SS17Movie new];
+        NSString *ext = [response.MIMEType isEqual:@"video/quicktime"] ? @"mov" : @"mp4";
+        local.url = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:ext]];
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtURL:file toURL:local.url error:&moveError]) {
+            finish(nil,SSDYFailure(@"临时文件保存失败",moveError)); return;
+        }
+        AVURLAsset *video = [AVURLAsset URLAssetWithURL:local.url options:nil];
+        [video loadTracksWithMediaType:AVMediaTypeVideo completionHandler:^(NSArray *tracks, NSError *readError){
+            if (readError || !tracks.count || video.hasProtectedContent || !video.playable || !video.exportable) {
+                finish(nil,SSDYFailure(@"下载的视频格式不可用",readError)); return;
+            }
+            finish(local,nil);
+        }];
+    }];
+    [task resume];
+    [client finishTasksAndInvalidate];
+}
+static void SSDYPrepare(AVAsset *asset, SSDYResult done) {
     void (^finish)(SS17Movie *,NSString *) = ^(SS17Movie *movie, NSString *error){
         dispatch_async(dispatch_get_main_queue(), ^{ done(movie,error); });
     };
@@ -82,7 +121,8 @@ static void SSDYPrepare(AVAsset *asset, void (^done)(SS17Movie *,NSString *)) {
         session.outputFileType = type;
         [session exportAsynchronouslyWithCompletionHandler:^{
             if (session.status == AVAssetExportSessionStatusCompleted) finish(movie,nil);
-            else finish(nil,@"视频导出失败，请等待加载完成后重试");
+            else if (session.status == AVAssetExportSessionStatusFailed) SSDYLocalRetry(asset,session.error,finish);
+            else finish(nil,SSDYFailure(@"视频导出已取消",session.error));
         }];
     }];
 }

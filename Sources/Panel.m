@@ -581,7 +581,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
                     [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:movie.url];
                 } completionHandler:^(BOOL ok, __unused NSError *failure){
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        reset(); [weak showNotice:(ok && movie.url) ? @"视频已保存到相册" : @"视频保存失败，请尝试分享" success:ok];
+                        reset(); [weak showNotice:(ok && movie.url) ? @"视频已保存到相册" : SSDYFailure(@"写入相册失败",failure) success:ok];
                     });
                 }];
             });
