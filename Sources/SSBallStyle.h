@@ -34,7 +34,7 @@ static inline NSString *SSBallChoice(id stored, UIImage *photo) {
 }
 
 static inline NSInteger SSEdgePercent(id value) {
-    if (![value isKindOfClass:NSNumber.class]) return 0;
+    if (![value isKindOfClass:NSNumber.class]) return 50;
     return MAX(0, MIN(50, [value integerValue]));
 }
 

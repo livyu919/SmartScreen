@@ -424,7 +424,12 @@ static UIPanGestureRecognizer *SSBallPan;
         NSObject *ticket = visible ? (docked ? SSDockedKeyboard : SSFloatingKeyboard) : [NSObject new];
         objc_setAssociatedObject(ws,&SSKeyboardKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSHashTable *owners = objc_getAssociatedObject(ws,&SSBallOwnerKey);
-        for (SS17Edge *edge in owners.allObjects) [edge detachBall];
+        for (SS17Edge *edge in owners.allObjects) {
+            [edge cancelScan];
+            if (edge.view == ws.keyWindow) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [edge refreshButton]; });
+            }
+        }
         if (visible) {
             for (SS17Edge *edge in owners.allObjects) {
                 [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(recheckDockedKeyboard) object:nil];
@@ -492,10 +497,7 @@ static UIPanGestureRecognizer *SSBallPan;
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(recheckDockedKeyboard) object:nil];
         [self performSelector:@selector(recheckDockedKeyboard) withObject:nil afterDelay:.8];
     }
-    if (!Active(w) || objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) {
-        [self detachBall];
-        return;
-    }
+    if (!Active(w)) { [self detachBall]; return; }
     [_panel resumePhotoExportIfNeeded];
     if (_imageScanActive || _panel.superview || SSPhotoExportActive(scene)) {
         _ball.hidden = YES;
@@ -530,13 +532,14 @@ static UIPanGestureRecognizer *SSBallPan;
         _dockY = [_ball.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
         _dockY.priority = 750;
         _dockY.constant = offset;
-        [NSLayoutConstraint activateConstraints:@[_dockY,
+        NSLayoutConstraint *aboveKeyboard = [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:w.keyboardLayoutGuide.topAnchor constant:-6];
+        aboveKeyboard.priority = 999;
+        [NSLayoutConstraint activateConstraints:@[_dockY,aboveKeyboard,
             [_ball.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:6], [_ball.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-6]]];
         [self dockRight:!_dockedLeft];
     } else if (changed && SSBallPan.state != UIGestureRecognizerStateBegan && SSBallPan.state != UIGestureRecognizerStateChanged) {
         [self dockRight:!_dockedLeft];
     }
-    if (objc_getAssociatedObject(scene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) { [self detachBall]; return; }
     SSStyleBall(_ball,p[@"ballStyle"],p[@"ballImage"],[p[@"ballTransparent"] boolValue]);
     _ball.hidden = NO;
     [w bringSubviewToFront:_ball];
@@ -603,7 +606,7 @@ static UIPanGestureRecognizer *SSBallPan;
     [_hint removeFromSuperview];
     UIWindow *w = self.view;
     NSUInteger generation = ++_keyboardGeneration;
-    if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey)) { [self refreshButton]; return; }
+    if (objc_getAssociatedObject(w.windowScene,&SSKeyboardKey) || SSKeyboardOverlaps(w)) { [self hint:@"请先收起键盘"]; return; }
     [self resumeKeyboardScan:generation attempts:15];
 }
 - (void)attach:(UIWindow *)window {
@@ -921,18 +924,19 @@ static void SSWindowLayout(UIWindow *w, SEL sel) {
     if (previous && previous.unsignedIntegerValue == state) {
         UIButton *ball = edge.ball;
         if (ball && (ball.hidden || ball.superview != w) && !edge.imageScanActive && !edge.panel.superview &&
-            !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && !covered && Active(w)) {
+            !edge.requests && !SSPhotoExportActive(w.windowScene) && portrait && Active(w)) {
             [NSObject cancelPreviousPerformRequestsWithTarget:edge selector:@selector(refreshButton) object:nil];
             [edge performSelector:@selector(refreshButton) withObject:nil afterDelay:0];
         }
         return;
     }
     objc_setAssociatedObject(w, &SSWindowLayoutStateKey, @(state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!portrait || covered) { [edge detachBall]; return; }
+    if (!portrait) { [edge detachBall]; return; }
+    if (covered) [edge cancelScan];
     // The guide may settle after DidHide, or collapse without a hide notification.
     // Never clear a floating keyboard or a pending show/hide transition here.
     UIWindowScene *scene = w.windowScene;
-    if ((previous.unsignedIntegerValue & Keyboard) && scene.keyWindow == w &&
+    if (!covered && (previous.unsignedIntegerValue & Keyboard) && scene.keyWindow == w &&
         objc_getAssociatedObject(scene,&SSKeyboardKey) == SSDockedKeyboard) {
         objc_setAssociatedObject(scene,&SSKeyboardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
