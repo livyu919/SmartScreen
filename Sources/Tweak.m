@@ -612,6 +612,7 @@ static UIPanGestureRecognizer *SSBallPan;
     CGRect visible = CGRectIntersection(bounds,[target convertRect:w.bounds fromView:w]);
     CGSize size = visible.size;
     if (CGRectIsNull(visible) || MIN(size.width,size.height) < 80) return;
+    CGRect scanFrame = [target convertRect:visible toView:w];
     UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
     fmt.scale = MIN(w.windowScene.screen.scale, 2600/MAX(size.width,size.height));
     __block BOOL ok = NO;
@@ -664,7 +665,7 @@ static UIPanGestureRecognizer *SSBallPan;
             VNRecognizedText *candidate = [item topCandidates:1].firstObject;
             if (!candidate.string.length) continue;
             [lines addObject:candidate.string];
-            if (target != w || !success) continue;
+            if (!success) continue;
             CGRect b = item.boundingBox;
             b.origin.y = 1.0 - CGRectGetMaxY(b);
             SS17ScanLine *row = [SS17ScanLine lineForCandidate:candidate box:b];
@@ -704,7 +705,7 @@ static UIPanGestureRecognizer *SSBallPan;
             edge.requests = nil;
             UIWindow *window = (UIWindow *)edge.view;
             [edge.hint removeFromSuperview];
-            if (!SSValidTarget(window,target) || !CGRectEqualToRect(bounds,target.bounds) || !CGRectEqualToRect(visible,CGRectIntersection(bounds,[target convertRect:window.bounds fromView:window]))) {
+            if (!SSValidTarget(window,target) || !CGRectEqualToRect(scanFrame,[target convertRect:visible toView:window]) || !CGRectEqualToRect(bounds,target.bounds) || !CGRectEqualToRect(visible,CGRectIntersection(bounds,[target convertRect:window.bounds fromView:window]))) {
                 edge.imageScanActive = NO;
                 [edge refreshButton];
                 [edge hint:@"窗口状态已改变，请重新识屏"];
@@ -716,8 +717,9 @@ static UIPanGestureRecognizer *SSBallPan;
             [window addSubview:panel];
             edge.imageScanActive = NO;
             // Only full-window scans have a matching, exportable background.
-            if (target == window) {
-                [panel presentScan:image text:success ? text : nil codes:codes lines:rows
+            if (target == window || rows.count) {
+                CGRect region = target == window ? CGRectNull : [panel convertRect:scanFrame fromView:window];
+                [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];
             } else {
                 [panel display:success ? text : nil codes:codes];

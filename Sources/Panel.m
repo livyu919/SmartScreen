@@ -860,16 +860,17 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (opened) [self removeFromSuperview];
     else [self showNotice:@"请从控制中心打开扫码器" success:NO];
 }
-- (void)presentScan:(UIImage *)screen text:(NSString *)text codes:(NSArray<NSString *> *)codes
+- (void)presentScan:(UIImage *)screen region:(CGRect)region text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions {
     if (!screen || ![self canUseOCR]) { [self removeFromSuperview]; return; }
     _pageText = text.copy; _pageCodes = codes.copy;
-    self.visiblePage = screen;
+    BOOL partial = !CGRectIsNull(region);
+    self.visiblePage = partial ? nil : screen;
     NSMutableArray *images = [NSMutableArray array], *texts = [NSMutableArray array];
     if (pictures.count == captions.count) {
         [images addObjectsFromArray:pictures]; [texts addObjectsFromArray:captions];
     }
-    [images addObject:screen]; [texts addObject:text ?: @""];
+    if (!partial) { [images addObject:screen]; [texts addObject:text ?: @""]; }
     _pictures = images.copy; _captions = texts.copy; _pictureIndex = 0;
 
     _overview = [[UIControl alloc] initWithFrame:self.bounds];
@@ -877,7 +878,9 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [_overview addTarget:self action:@selector(tapShade) forControlEvents:UIControlEventTouchUpInside];
     [self insertSubview:_overview belowSubview:_surface];
     UIImageView *frozen = [[UIImageView alloc] initWithImage:screen];
-    frozen.frame = _overview.bounds; frozen.autoresizingMask = _overview.autoresizingMask;
+    frozen.frame = partial ? region : _overview.bounds;
+    frozen.autoresizingMask = _overview.autoresizingMask;
+    if (partial) _overview.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.44];
     [_overview addSubview:frozen];
     _scanLines = lines.copy;
     _scanDim = [CAShapeLayer layer];
@@ -888,7 +891,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 
     __weak typeof(self) weak = self;
     if (_scanLines.count) {
-        _inlineSelection = [[SS17ScanSelection alloc] initWithFrame:_overview.bounds screenshot:screen rows:_scanLines];
+        _inlineSelection = [[SS17ScanSelection alloc] initWithFrame:frozen.frame screenshot:screen rows:_scanLines];
         _inlineSelection.allowsTranslation = YES;
         _inlineSelection.onCommand = ^(SS17TextCommand command, NSString *text, UIButton *source) {
             [weak runInlineCommand:command text:text button:source];
@@ -928,7 +931,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = .75;
     }
-    _quickBar = Row(@[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _quickBar = Row(partial ? @[words,qrButton] : @[words,photo,qrButton]); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
@@ -947,7 +950,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [self showOverview];
 }
 - (void)updateHighlights {
-    CGRect bounds = _overview.bounds;
+    CGRect bounds = _scanDim.superlayer.bounds;
     if (!_scanDim || CGRectIsEmpty(bounds) || CGRectEqualToRect(_scanDim.frame,bounds)) return;
     UIBezierPath *mask = [UIBezierPath bezierPathWithRect:bounds];
     for (SS17ScanLine *line in _scanLines) {
@@ -974,7 +977,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     _selectionGesture = nil;
     [_photoLayer removeFromSuperview]; _photoLayer = nil; _photoMore = nil;
     [_inlineSelection clearSelection]; _inlineSelection.hidden = NO;
-    _surface.hidden = YES; _quickBar.hidden = _photoShortcut.hidden = NO;
+    _surface.hidden = YES; _quickBar.hidden = NO; _photoShortcut.hidden = !_pictures.count;
     self.pasteConfiguration = nil;
     [self setSheetExpanded:NO animated:NO];
 }

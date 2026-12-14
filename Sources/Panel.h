@@ -15,6 +15,6 @@ static inline NSDictionary *SSLocal(void) {
 - (void)resumePhotoExportIfNeeded;
 - (void)offerPictures:(NSArray<UIImage *> *)pictures texts:(NSArray<NSString *> *)texts;
 - (void)display:(NSString *)text codes:(NSArray<NSString *> *)codes;
-- (void)presentScan:(UIImage *)screen text:(NSString *)text codes:(NSArray<NSString *> *)codes
+- (void)presentScan:(UIImage *)screen region:(CGRect)region text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions;
 @end
