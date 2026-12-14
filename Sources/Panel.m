@@ -1492,12 +1492,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)shareSelectedWeb:(NSString *)text fromButton:(UIButton *)button {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![self canUseOCR] || !term.length) return;
-    BOOL linkLike = NO;
-    NSURL *url = SSWebAddress(term, &linkLike);
-    if (!url && linkLike) { [self showNotice:@"请只选中一个完整的网页地址" success:NO]; return; }
-    if (!url) { [self showNotice:@"未识别到网址，请用「分享」发送普通文字" success:NO]; return; }
-    if (url.absoluteString.length > 8000) { [self showNotice:@"网址过长" success:NO]; return; }
-    [self shareItem:url fromButton:button];
+    [self shareItem:SSShareValue(text) fromButton:button];
 }
 - (void)openSearchSheet:(NSURL *)url title:(NSString *)title {
     if (![self canUseOCR] || !url || _sheetView) return;
@@ -1587,11 +1582,11 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         SS17Panel *panel = weak;
         if (!panel) return;
         NSString *selection = panel.selection;
-        if (!selection.length) { [panel showNotice:@"请先选中网址" success:NO]; return; }
+        if (!selection.length) { [panel showNotice:@"请先选中内容" success:NO]; return; }
         [panel shareSelectedWeb:selection fromButton:panel->_actions];
     });
     _actions.showsMenuAsPrimaryAction = NO;
-    _actions.accessibilityHint = @"轻点分享网址，长按显示更多操作";
+    _actions.accessibilityHint = @"轻点识别并分享选中内容，长按显示更多操作";
     NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {

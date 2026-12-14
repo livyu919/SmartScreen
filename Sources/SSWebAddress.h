@@ -41,3 +41,37 @@ static NSURL *SSWebAddress(NSString *text, BOOL *linkLike) {
     }
     return parts.URL;
 }
+
+// Only promote a whole selection to a URL. Never resolve local file references.
+static id SSShareValue(NSString *original) {
+    NSString *s = [original stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!s.length || s.length > 8000) return original;
+    NSRange full = NSMakeRange(0,s.length);
+    if ([s rangeOfString:@"^[A-Za-z][A-Za-z0-9+.-]*:" options:NSRegularExpressionSearch].location == 0) {
+        NSURLComponents *parts = [NSURLComponents componentsWithString:s];
+        NSString *scheme = parts.scheme.lowercaseString;
+        if (!scheme || parts.user || parts.password) return original;
+        if (![@[@"http",@"https"] containsObject:scheme]) {
+            if ([@[@"file",@"data",@"javascript",@"blob",@"about",@"vbscript"] containsObject:scheme] ||
+                [s rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return original;
+            if (![s containsString:@"://"] && ![@[@"mailto",@"tel",@"sms",@"magnet",@"geo",@"facetime",@"facetime-audio"] containsObject:scheme]) return original;
+            return parts.URL ?: (id)original;
+        }
+    }
+    static NSDataDetector *detector;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypePhoneNumber | NSTextCheckingTypeLink error:nil]; });
+    NSTextCheckingResult *match = [detector firstMatchInString:s options:0 range:full];
+    if (match && NSEqualRanges(match.range,full)) {
+        if (match.resultType == NSTextCheckingTypeLink && [match.URL.scheme.lowercaseString isEqualToString:@"mailto"]) return match.URL;
+        if (match.resultType == NSTextCheckingTypePhoneNumber && [s rangeOfString:@"^\\+?[0-9() -]+$" options:NSRegularExpressionSearch].location == 0) {
+            NSString *number = [s stringByReplacingOccurrencesOfString:@"[() -]" withString:@"" options:NSRegularExpressionSearch range:full];
+            return [NSURL URLWithString:[@"tel:" stringByAppendingString:number]] ?: (id)original;
+        }
+    }
+    // Avoid merging adjacent words into a URL path. Allow wrapped OCR lines.
+    if ([s rangeOfString:@"[^:/?.&=#\\s][ \\t]+[^:/?.&=#\\s]" options:NSRegularExpressionSearch].location != NSNotFound) return original;
+    BOOL linkLike = NO;
+    NSURL *web = SSWebAddress(s,&linkLike);
+    return web && web.absoluteString.length <= 8000 ? (id)web : original;
+}

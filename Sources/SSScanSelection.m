@@ -338,7 +338,7 @@
         button.titleLabel.minimumScaleFactor = .68; button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.accessibilityLabel = titles[action];
         [button setTitle:titles[action] forState:UIControlStateNormal];
-        if (action == SS17TextWeb) button.accessibilityHint = @"用系统分享面板打开所选网址";
+        if (action == SS17TextWeb) button.accessibilityHint = @"识别选中内容并打开系统分享面板";
         [button addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(invoke:) forControlEvents:UIControlEventTouchUpInside];
         if (_menu.subviews.count) {
