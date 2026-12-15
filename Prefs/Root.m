@@ -10,6 +10,7 @@
 #import "../Shared/SSBallPolicy.h"
 #import "../Shared/SSBallSnapshot.h"
 #import "SSTranslateSettings.h"
+#import "SSFullSettings.h"
 
 static BOOL SSStoreSetting(NSString *key, id value) {
     CFStringRef domain = CFSTR(APELIN_PACKAGE_ID);
@@ -260,6 +261,9 @@ static NSData *SSBallThumbnail(NSURL *url) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:message message:nil preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
+}
+- (void)chooseFullTranslation:(__unused PSSpecifier *)row {
+    [self.navigationController pushViewController:[SSFullSettings new] animated:YES];
 }
 - (void)chooseEngine:(__unused PSSpecifier *)row {
     SSTranslateSettingsController *page = [SSTranslateSettingsController new];

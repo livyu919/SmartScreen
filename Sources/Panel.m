@@ -7,6 +7,8 @@
 #import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
 #import "SSTranslateRouter.h"
+#import "SSFullOCR.h"
+#import "../Shared/SSFullConfig.h"
 
 // The authorization prompt or share sheet can outlive the panel. Track saves per scene.
 static NSCountedSet *SSPhotoExports;
@@ -410,6 +412,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }];
 }
 #include "SSPanelTranslation.inc"
+#include "SSFullTranslation.inc"
 - (void)translationPreferenceChanged:(__unused NSNotification *)note {
     _inlineSelection.allowsTranslation = YES;
     [self closeSearchConfirmation];
@@ -1016,6 +1019,18 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             UIButtonConfiguration *style = tool.configuration;
             style.image = nil; style.title = labels[index++];
             tool.configuration = style;
+        }
+    }
+    if (!partial && [SSOptions()[@"translationButtons"] boolValue]) {
+        UIButton *full = Button(@"全屏翻译", ^{ [weak startFullTranslation]; });
+        full.configuration = [UIButtonConfiguration plainButtonConfiguration];
+        tools = [tools arrayByAddingObject:full];
+        for (UIButton *button in tools) {
+            UIButtonConfiguration *cfg = button.configuration;
+            cfg.image = nil;
+            if (button==full) cfg.title=@"全屏翻译";
+            if (button==qrButton) cfg.title=@"扫码";
+            button.configuration = cfg;
         }
     }
     for (UIButton *tool in tools) {
