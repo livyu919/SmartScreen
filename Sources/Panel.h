@@ -3,6 +3,8 @@
 static NSString *const SSPrefKey = @"com.user.smartscreen.options";
 NSDictionary *SSOptions(void);
 BOOL SSPhotoExportActive(UIWindowScene *scene);
+
+void SS17GlassBackdrop(UIView *host, CGFloat radius);
 static inline NSDictionary *SSLocal(void) {
     return [NSUserDefaults.standardUserDefaults dictionaryForKey:SSPrefKey] ?: @{};
 }

@@ -76,6 +76,7 @@
     NSArray<SS17ScanLine *> *_rows;
     UIImage *_page;
     UIView *_menu;
+    __weak UIView *_menuButtons;
     BOOL _active, _tracking, _moving, _handleDrag, _startedOnLine;
     BOOL _previousActive;
     SSSpan _span, _previous;
@@ -324,9 +325,12 @@
     [_menu removeFromSuperview];
     self.edgeAccessory.alpha = 0;
     _menu = [UIView new];
-    _menu.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    SS17GlassBackdrop(_menu,13);
+    UIView *buttons = [UIView new];
+    [_menu addSubview:buttons];
+    _menuButtons = buttons;
     _menu.layer.cornerRadius = 13; _menu.layer.cornerCurve = kCACornerCurveContinuous;
-    _menu.layer.shadowRadius = 12; _menu.layer.shadowOpacity = .20; _menu.layer.shadowOffset = CGSizeMake(0,3);
+    _menu.layer.shadowRadius = 6; _menu.layer.shadowOpacity = .09; _menu.layer.shadowOffset = CGSizeMake(0,2);
     NSArray *titles = @[@"复制",@"全选",@"翻译",@"百科",@"分享打开"];
     NSArray *actions = @[@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
     for (NSNumber *key in actions) {
@@ -341,12 +345,12 @@
         if (action == SS17TextWeb) button.accessibilityHint = @"识别选中内容并打开系统分享面板";
         [button addTarget:self action:@selector(interruptPendingTranslation) forControlEvents:UIControlEventTouchDown];
         [button addTarget:self action:@selector(invoke:) forControlEvents:UIControlEventTouchUpInside];
-        if (_menu.subviews.count) {
+        if (_menuButtons.subviews.count) {
             UIView *divider = [UIView new]; divider.tag = 750;
             divider.userInteractionEnabled = NO; divider.backgroundColor = UIColor.separatorColor;
             [button addSubview:divider];
         }
-        [_menu addSubview:button];
+        [_menuButtons addSubview:button];
     }
     [self addSubview:_menu]; [self setNeedsLayout];
 }
@@ -357,15 +361,16 @@
     CGFloat left = insets.left+8, right = self.bounds.size.width-insets.right-8;
     CGFloat top = insets.top+6, bottom = self.bounds.size.height-insets.bottom-58;
     CGRect first = [self selectedRect:_span.start.row], last = [self selectedRect:_span.end.row];
-    NSUInteger n = _menu.subviews.count;
+    NSUInteger n = _menuButtons.subviews.count;
     CGFloat w = MIN(MAX(1,right-left),n*50+40);
     CGFloat h = 44;
     CGFloat cx = CGRectGetMidX(CGRectUnion(first,last));
     CGFloat y = SSMenuY(CGRectGetMinY(first),CGRectGetMaxY(last),h,top,bottom);
     _menu.frame = CGRectMake(SSBound(cx-w*.5,left,right-w),y,w,h);
+    _menuButtons.frame = _menu.bounds;
     CGFloat x = 0, unit = w/(n + 0.8);
     for (NSUInteger i=0; i<n; i++) {
-        UIView *button = _menu.subviews[i];
+        UIView *button = _menuButtons.subviews[i];
         CGFloat width = button.tag == SS17TextWeb ? unit*1.8 : unit;
         button.frame = CGRectMake(x,0,width,h);
         CGFloat pixel = 1.0/MAX(1,self.traitCollection.displayScale);

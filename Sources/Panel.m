@@ -59,6 +59,12 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
+#import "SSGlass.h"
+
+void SS17GlassBackdrop(UIView *host, CGFloat radius) {
+    SSInstallGlass(host, radius);
+}
+
 static UIViewController *SSPhotoPresenter(UIWindow *window);
 
 @interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
@@ -258,16 +264,17 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.38];
+        self.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.22];
         self.accessibilityViewIsModal = YES;
         UIControl *shade = [[UIControl alloc] initWithFrame:self.bounds];
         shade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [shade addTarget:self action:@selector(tapShade) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:shade];
-        _surface = [UIView new]; _surface.backgroundColor = UIColor.systemBackgroundColor;
+        _surface = [UIView new];
         _surface.clipsToBounds = YES; _surface.layer.cornerRadius = 22;
         _surface.layer.cornerCurve = kCACornerCurveContinuous;
         _surface.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        SS17GlassBackdrop(_surface,22);
         _surface.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:_surface];
         _handle = [UIButton buttonWithType:UIButtonTypeCustom];
         _handle.accessibilityLabel = @"调整识屏面板高度";
@@ -317,11 +324,6 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
     [_fullTask cancel]; _fullTask = nil;
     if (_source) {
         self.pasteConfiguration = [[UIPasteConfiguration alloc] initWithTypeIdentifiersForAcceptingClass:UIImage.class];
-        UIPasteControlConfiguration *config = [UIPasteControlConfiguration new];
-        config.displayMode = UIPasteControlDisplayModeIconOnly;
-        UIPasteControl *paste = [[UIPasteControl alloc] initWithConfiguration:config];
-        paste.target = self; paste.accessibilityLabel = @"粘贴整图识别";
-        [items addObject:paste];
     } else self.pasteConfiguration = nil;
     if (_source) [items addObject:SSHeaderButton(@"设置", @"gearshape", ^{ [weak settings]; })];
     [items addObject:SSHeaderButton(@"关闭", @"xmark.circle.fill", ^{ [weak removeFromSuperview]; })];
@@ -629,7 +631,8 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     BOOL selected = [_picked containsIndex:index];
     UILabel *label = (UILabel *)[cell.contentView viewWithTag:710];
     label.textColor = selected ? UIColor.whiteColor : UIColor.labelColor;
-    cell.contentView.backgroundColor = selected ? UIColor.systemBlueColor : UIColor.secondarySystemBackgroundColor;
+    cell.contentView.backgroundColor = selected ? UIColor.systemBlueColor :
+        [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.35];
     cell.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
 }
 - (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
@@ -956,12 +959,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIImageView *frozen = [[UIImageView alloc] initWithImage:screen];
     frozen.frame = partial ? region : _overview.bounds;
     frozen.autoresizingMask = _overview.autoresizingMask;
-    if (partial && screen) _overview.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.44];
+    if (partial && screen) _overview.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.28];
     [_overview addSubview:frozen];
     _scanLines = lines.copy;
     _scanDim = [CAShapeLayer layer];
     _scanDim.fillRule = kCAFillRuleEvenOdd;
-    _scanDim.fillColor = [UIColor.blackColor colorWithAlphaComponent:.44].CGColor;
+    _scanDim.fillColor = [UIColor.blackColor colorWithAlphaComponent:.28].CGColor;
     [frozen.layer addSublayer:_scanDim];
     [self updateHighlights];
 
@@ -986,12 +989,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIButton *photo = Button(@"图片", ^{ [weak previewCurrentPicture]; });
     UIButton *qrButton = Button(@"识别二维码", ^{ [weak scanQR:nil]; });
     for (UIButton *button in @[words,photo,qrButton]) {
-        UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
+        UIButtonConfiguration *cfg = [UIButtonConfiguration plainButtonConfiguration];
         cfg.title = button.currentTitle;
         cfg.image = [UIImage systemImageNamed:button == qrButton ? @"qrcode.viewfinder" : (button == words ? @"textformat" : @"photo.fill")];
         cfg.imagePadding = 6; cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
         cfg.baseForegroundColor = UIColor.labelColor;
-        cfg.baseBackgroundColor = UIColor.systemBackgroundColor;
+        cfg.baseBackgroundColor = UIColor.clearColor;
         cfg.contentInsets = NSDirectionalEdgeInsetsMake(9,8,9,8);
         button.configuration = cfg;
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
@@ -1015,7 +1018,32 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             tool.configuration = style;
         }
     }
-    _quickBar = Row(tools); _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    for (UIButton *tool in tools) {
+        UIButtonConfiguration *style = tool.configuration;
+        style.titleLineBreakMode = NSLineBreakByClipping;
+        style.imagePadding = 4;
+        style.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:16];
+        style.contentInsets = NSDirectionalEdgeInsetsMake(0,5,0,5);
+        style.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
+            NSMutableDictionary *result = attributes.mutableCopy;
+            result[NSFontAttributeName] = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+            return result;
+        };
+        tool.configuration = style;
+        tool.titleLabel.numberOfLines = 1;
+        tool.titleLabel.adjustsFontSizeToFitWidth = YES;
+        tool.titleLabel.minimumScaleFactor = .72;
+        [tool.widthAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    }
+    UIStackView *capsule = Row(tools);
+    capsule.spacing = 0;
+    capsule.alignment = UIStackViewAlignmentFill;
+    capsule.distribution = UIStackViewDistributionFillProportionally;
+    capsule.layoutMarginsRelativeArrangement = YES;
+    capsule.layoutMargins = UIEdgeInsetsMake(0,10,0,10);
+    capsule.insetsLayoutMarginsFromSafeArea = NO;
+    _quickBar = capsule; _quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    SS17GlassBackdrop(_quickBar,24);
     [_overview addSubview:_quickBar];
     _photoShortcut = SSHeaderButton(@"预览图片",@"photo.on.rectangle",^{ [weak previewCurrentPicture]; });
     _photoShortcut.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1024,9 +1052,13 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     _photoShortcut.layer.cornerRadius = 20; [_overview addSubview:_photoShortcut];
     _inlineSelection.edgeAccessory = _photoShortcut;
     UILayoutGuide *safe = _overview.safeAreaLayoutGuide;
+    NSLayoutConstraint *ideal = [_quickBar.widthAnchor constraintEqualToConstant:tools.count >= 3 ? 358 : (tools.count == 2 ? 264 : 154)];
+    ideal.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
-        [_quickBar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [_quickBar.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-12],
+        ideal,
+        [_quickBar.heightAnchor constraintEqualToConstant:48],
+        [_quickBar.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [_quickBar.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-36],
         [_quickBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10],
         [_photoShortcut.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
         [_photoShortcut.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
@@ -1337,7 +1369,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
     UIStackView *tools = Row(@[read,copy,edit,save,share,more]);
     tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
-    tools.backgroundColor = UIColor.systemBackgroundColor; tools.layer.cornerRadius = 14;
+    SS17GlassBackdrop(tools,14); tools.layer.cornerRadius = 14;
     tools.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:tools];
     _photoMore = more; [self updateCropControls];
     UILayoutGuide *safe = _photoLayer.safeAreaLayoutGuide;
@@ -1541,7 +1573,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     UIStackView *bar = Row(items); _copyBar = bar;
     bar.spacing = 8; bar.layoutMarginsRelativeArrangement = YES;
     bar.layoutMargins = UIEdgeInsetsMake(5,14,5,5);
-    bar.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    SS17GlassBackdrop(bar,14);
     bar.layer.cornerRadius = 14; bar.layer.shadowOpacity = .16; bar.layer.shadowRadius = 7;
     bar.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:bar];
     [NSLayoutConstraint activateConstraints:@[

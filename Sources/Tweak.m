@@ -20,7 +20,7 @@ static os_log_t TweakLog(void) {
     return log;
 }
 
-static void ClockStage(const char *stage) {
+static void ClockStage(__unused const char *stage) {
 #if DEBUG
     if ([NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.mobiletimer"])
         os_log(TweakLog(), "SmartScreen %{public}s stage=%{public}s", APELIN_BUILD_ID, stage);
@@ -340,6 +340,7 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
 @property(nonatomic) CGFloat dragStartY;
 @end
 
+static BOOL SSQQOnDemand(void);
 @implementation SS17Edge
 - (void)buttonChanged:(__unused NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(), ^{ [self refreshButton]; });
@@ -481,6 +482,8 @@ static UIPanGestureRecognizer *SSBallPan;
     [self refreshButton];
 }
 - (void)refreshButton {
+    if (!_ball && !_panel && !_requests && !_imageScanActive && SSQQOnDemand() &&
+        [objc_getAssociatedObject(self.view.windowScene,&SSBallOwnerKey) containsObject:self]) return;
     UIWindow *w = self.view;
     UIWindowScene *scene = w.windowScene;
     if (!SSPortraitWindow(w) || !Active(w)) { [self detachBall]; return; }
@@ -973,7 +976,15 @@ static void HookKey(UIWindow *w, SEL sel) {
     dispatch_async(dispatch_get_main_queue(), ^{ SSAttachWindow(w); });
 }
 
+// Never probe QQ's temporary menu windows during passive refresh. Actra
+// attaches directly on demand, not through this lifecycle callback.
+static BOOL SSQQOnDemand(void) {
+    if (![NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"]) return NO;
+    NSDictionary *options = SSOptions();
+    return [options[@"disabled"] boolValue] || ![options[@"floating"] boolValue];
+}
 static void CheckForegroundWindows(void) {
+    if (SSQQOnDemand()) return;
     BOOL found = NO;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (scene.activationState != UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -1049,6 +1060,17 @@ __attribute__((constructor)) static void TweakInitialize(void) {
                 [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
                     static NSUInteger generation;
                     NSUInteger ticket = ++generation;
+                    if (SSQQOnDemand()) {
+                        if ([note.name isEqual:UIApplicationDidBecomeActiveNotification] || [note.name isEqual:UIWindowDidBecomeKeyNotification]) {
+                            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                                if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                                NSHashTable *owners = objc_getAssociatedObject(scene,&SSBallOwnerKey);
+                                for (SS17Edge *edge in owners.allObjects)
+                                    if (edge.panel && edge.view.isKeyWindow) [edge refreshButton];
+                            }
+                        }
+                        return;
+                    }
                     dispatch_async(dispatch_get_main_queue(), ^{ if (ticket == generation) CheckForegroundWindows(); });
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                         if (ticket == generation) CheckForegroundWindows();

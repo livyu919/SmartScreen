@@ -58,7 +58,7 @@ __attribute__((constructor)) static void SSActraStart(void) {
         if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             static int ready;
-            notify_register_dispatch("com.mlgm.actra.plugins.ready",&ready,dispatch_get_main_queue(), ^(int t){ SSActraRegister(); });
+            notify_register_dispatch("com.mlgm.actra.plugins.ready",&ready,dispatch_get_main_queue(), ^(__unused int t){ SSActraRegister(); });
             SSActraRegister();
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4*NSEC_PER_SEC),dispatch_get_main_queue(), ^{ SSActraRegister(); });
         });
