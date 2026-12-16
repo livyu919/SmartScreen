@@ -2,6 +2,7 @@
 #import "SSAIDrag.h"
 #import <objc/runtime.h>
 #import "../Shared/SSBroker.h"
+#import "SSDirectAI.h"
 #import "SSDouyinVideo.h"
 #import "SSWebAddress.h"
 #import <WebKit/WebKit.h>

@@ -128,27 +128,20 @@
             if (!copy) [UIApplication.sharedApplication openURL:[NSURL URLWithString:[action isEqual:@"Lens"] ? @"https://lens.google.com/" : @"https://graph.baidu.com/"] options:@{} completionHandler:nil];
         }]; return;
     }
-    UIView *pending=[self aiPrompt:action detail:@"正在读取已授权的模型…" photo:nil button:nil run:nil];
-    _aiCancel=SSCallBroker(@{@"op":@"aiInfo"},^(NSDictionary *info){
-        SS17Panel *p=weak; if (![p canUseOCR] || p->_aiModal!=pending) return;
-        [p aiClear];
-        if (!info[@"base"] || !info[@"model"]) { [p showNotice:info[@"error"] ?: @"未配置模型" success:NO]; return; }
-        NSString *note=[NSString stringWithFormat:@"%@ · %@\n将发送%@，可能产生费用。\n%@",info[@"base"],info[@"model"],photo ? @"上图" : @"以下文字",text ?: @"需要支持视觉输入的模型。"];
-        [p aiPrompt:action detail:note photo:photo button:@"确认发送" run:^{
-            SS17Panel *panel=weak; if (![panel canUseOCR] || (photo && ![panel isCurrentPhoto:photo])) return;
-            NSMutableDictionary *request=[info mutableCopy]; request[@"op"]=@"ai"; request[@"action"]=action; request[@"text"]=text ?: action;
-            if (photo) {
-                NSData *jpeg=SSChatJPEG(photo);
-                if (!jpeg.length || jpeg.length>1000000) { [panel showNotice:@"图片压缩失败或过大" success:NO]; return; }
-                request[@"jpeg"]=jpeg;
-            }
-            UIView *loading=[panel aiPrompt:action detail:@"处理中…" photo:nil button:nil run:nil];
-            panel->_aiCancel=SSCallBroker(request,^(NSDictionary *out){
-                SS17Panel *owner=weak; if (![owner canUseOCR] || owner->_aiModal!=loading) return;
-                [owner aiClear];
-                if (out[@"error"]) [owner showNotice:out[@"error"] success:NO];
-                else [owner aiResult:out[@"result"] original:text segment:[action isEqual:@"AI 分词"]];
-            });
-        }];
-    });
+    NSString *configError=nil; NSDictionary *info=SSDirectAIInfo(&configError);
+    if (!info) { [self showNotice:configError ?: @"未配置模型" success:NO]; return; }
+    NSString *note=[NSString stringWithFormat:@"%@ · %@\n将发送%@，可能产生费用。\n%@",info[@"base"],info[@"model"],photo ? @"上图" : @"以下文字",text ?: @"需要支持视觉模型。"];
+    [self aiPrompt:action detail:note photo:photo button:@"确认发送" run:^{
+        SS17Panel *panel=weak; if (![panel canUseOCR] || (photo && ![panel isCurrentPhoto:photo])) return;
+        NSData *jpeg=photo ? SSChatJPEG(photo) : nil;
+        if (photo && (!jpeg.length || jpeg.length>1000000)) { [panel showNotice:@"图片压缩失败或过大" success:NO]; return; }
+        UIView *loading=[panel aiPrompt:action detail:@"正在直接连接模型…" photo:nil button:nil run:nil];
+        NSURLSessionDataTask *task=SSDirectAIRequest(action,text ?: action,jpeg,@[],^(id result,NSString *issue){
+            SS17Panel *owner=weak; if (![owner canUseOCR] || owner->_aiModal!=loading) return;
+            [owner aiClear];
+            if (issue) [owner showNotice:issue success:NO];
+            else [owner aiResult:result original:text segment:[action isEqual:@"AI 分词"]];
+        });
+        panel->_aiCancel=^{ [task cancel]; };
+    }];
 }
