@@ -1,4 +1,7 @@
 #import "Panel.h"
+#import "SSAIDrag.h"
+#import <objc/runtime.h>
+#import "../Shared/SSBroker.h"
 #import "SSDouyinVideo.h"
 #import "SSWebAddress.h"
 #import <WebKit/WebKit.h>
@@ -95,6 +98,9 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 @implementation SS17Panel {
     UIStackView *_stack;
     UICollectionView *_words;
+    SSAIDrag *_aiDrag;
+    UIView *_aiModal;
+    dispatch_block_t _aiCancel;
     UIFont *_wordFont;
     UIView *_surface;
     UIButton *_handle, *_selectAll;
@@ -367,24 +373,25 @@ static UIButton *SSTool(NSString *name, NSString *icon, void (^action)(void)) {
 }
 - (NSString *)selection {
     if (!_picked.count) return @"";
-    if (_picked.count == _ranges.count) return _source.copy;
+    // Copy contiguous runs verbatim, in source order, without invisible outer padding.
     NSMutableString *s = [NSMutableString string];
-    NSUInteger previous = NSNotFound;
-    for (NSUInteger i = _picked.firstIndex; i != NSNotFound; i = [_picked indexGreaterThanIndex:i]) {
-        NSRange r = _ranges[i].rangeValue;
-        if (previous != NSNotFound && previous+1 < i) {
-            NSUInteger start = NSMaxRange(_ranges[previous].rangeValue);
-            NSRange gap = NSMakeRange(start, r.location-start);
-            if ([_source rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet options:0 range:gap].location != NSNotFound) [s appendString:@"\n"];
-            else if ([_source rangeOfCharacterFromSet:NSCharacterSet.whitespaceCharacterSet options:0 range:gap].location != NSNotFound) [s appendString:@" "];
+    __block NSUInteger end = NSNotFound;
+    [_picked enumerateRangesUsingBlock:^(NSRange run, __unused BOOL *stop) {
+        NSUInteger start = self->_ranges[run.location].rangeValue.location;
+        NSUInteger limit = NSMaxRange(self->_ranges[NSMaxRange(run)-1].rangeValue);
+        if (end != NSNotFound && start > end) {
+            NSRange gap = NSMakeRange(end,start-end);
+            NSCharacterSet *spaces = NSCharacterSet.whitespaceCharacterSet;
+            if ([self->_source rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet options:0 range:gap].location != NSNotFound)
+                [s appendString:@"\n"];
+            else if ([spaces characterIsMember:[self->_source characterAtIndex:end]] ||
+                     [spaces characterIsMember:[self->_source characterAtIndex:start-1]])
+                [s appendString:@" "];
         }
-        if (previous != NSNotFound && previous+1 == i) {
-            NSUInteger start = NSMaxRange(_ranges[previous].rangeValue);
-            [s appendString:[_source substringWithRange:NSMakeRange(start,r.location-start)]];
-        }
-        [s appendString:[_source substringWithRange:r]]; previous = i;
-    }
-    return s;
+        [s appendString:[self->_source substringWithRange:NSMakeRange(start,limit-start)]];
+        end = limit;
+    }];
+    return s.copy;
 }
 static NSURL *SSBrowserSearchURL(NSString *text) {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -412,6 +419,8 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }];
 }
 #include "SSPanelTranslation.inc"
+#include "SSAIChat.inc"
+#include "SSAIPanel.inc"
 #include "SSFullTranslation.inc"
 - (void)translationPreferenceChanged:(__unused NSNotification *)note {
     _inlineSelection.allowsTranslation = YES;
@@ -440,6 +449,14 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak SS17Panel *targetPanel = self;
     _translate.menu = nil;
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
+    if (s.length) [items insertObject:[UIAction actionWithTitle:@"复制选文给 AI" image:[UIImage systemImageNamed:@"sparkles"] identifier:nil handler:^(__unused UIAction *action){
+        SS17Panel *p = targetPanel;
+        if (!p.window || ![p canUseOCR]) return;
+        NSString *selected = p.selection;
+        if (!selected.length) return;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":selected}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+        [p showNotice:@"已复制，请到设置 → 智慧识屏 → AI 设置粘贴" success:YES];
+    }] atIndex:0];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
     _actions.enabled = items.count > 0;
@@ -746,6 +763,24 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 }
 - (void)dragWords:(UIGestureRecognizer *)pan {
     if (!_words || pan.view != _words || _sheetView || _copyBar) return;
+    if ([pan isKindOfClass:UILongPressGestureRecognizer.class]) {
+        if (pan.state == UIGestureRecognizerStateBegan && !_aiDrag && !_aiModal && [self canUseOCR]) {
+            NSUInteger start = [self wordAtPoint:[pan locationInView:_words]];
+            if (start < _ranges.count) {
+                _aiDrag = [SSAIDrag begin:pan image:NO];
+                if (_aiDrag && ![_picked containsIndex:start]) {
+                    _picked = [NSMutableIndexSet indexSetWithIndex:start];
+                    [self refresh];
+                }
+            }
+        }
+        if (_aiDrag) {
+            NSString *choice=[_aiDrag move:pan];
+            if (pan.state>=UIGestureRecognizerStateEnded) _aiDrag=nil;
+            if (choice && self.selection.length) [self aiDrop:choice text:self.selection photo:nil];
+            return;
+        }
+    }
     if (pan.state == UIGestureRecognizerStateBegan) {
         if (_selectionGesture || _dragging || _resizing) return;
     } else if (_selectionGesture != pan) return;
@@ -776,7 +811,12 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         if (settled) [self extendDragTo:index];
         else if (_beforeDrag) { _picked = _beforeDrag.mutableCopy; [self refresh]; }
         BOOL copyDrag = settled && _dragAnchor != _dragEnd && _dragEnd != NSNotFound &&
-            ![_picked isEqualToIndexSet:_beforeDrag];
+            [SSOptions()[@"copyAfterDrag"] boolValue];
+        if (copyDrag) {
+            // Keep the highlighted range identical to the new clipboard contents.
+            NSUInteger first = MIN(_dragAnchor,_dragEnd);
+            _picked = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(first,MAX(_dragAnchor,_dragEnd)-first+1)];
+        }
         _beforeDrag = nil;
         _dragFeedback = nil;
         _dragging = NO;
@@ -1033,6 +1073,19 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             button.configuration = cfg;
         }
     }
+    UIButton *ai = Button(@"AI", ^{
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR]) return;
+        NSString *selection = panel->_inlineSelection.selectedText;
+        NSString *message = selection.length ? selection : panel->_pageText;
+        if (message.length) [panel aiDrop:@"AI" text:message photo:nil];
+        else [panel showNotice:@"暂无可用文字" success:NO];
+    });
+    UIButtonConfiguration *aiStyle = [UIButtonConfiguration plainButtonConfiguration];
+    aiStyle.title = @"AI";
+    ai.configuration = aiStyle;
+    ai.accessibilityLabel = @"AI 面板";
+    tools = [@[ai] arrayByAddingObjectsFromArray:tools];
     for (UIButton *tool in tools) {
         UIButtonConfiguration *style = tool.configuration;
         style.titleLineBreakMode = NSLineBreakByClipping;
@@ -1350,6 +1403,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     preview.layer.cornerRadius = 14; preview.layer.cornerCurve = kCACornerCurveContinuous;
     preview.userInteractionEnabled = YES; preview.isAccessibilityElement = YES;
     preview.accessibilityLabel = title.text;
+    if (self.aiPhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(aiDragPhoto:)]];
     preview.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:preview];
     if (_pictures.count > 1) {
         for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {
@@ -1382,7 +1436,8 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
     UIButton *share = SSTool(@"分享",@"square.and.arrow.up",^{ [weak sharePhoto:photo]; });
     UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
-    UIStackView *tools = Row(@[read,copy,edit,save,share,more]);
+    NSMutableArray *photoTools = [@[read,[self aiToolForPhoto:photo],copy,edit,save,share,more] mutableCopy];
+    UIStackView *tools = Row(photoTools);
     tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
     SS17GlassBackdrop(tools,14); tools.layer.cornerRadius = 14;
     tools.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:tools];
@@ -1647,6 +1702,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     if (![self canUseOCR] || !text.length || _copyBar || _photoLayer || _sheetView || !_surface.hidden ||
         _inlineSelection.hidden || ![button isDescendantOfView:_inlineSelection]) return;
     switch (action) {
+        case SS17TextAI: [self aiDrop:@"AI" text:text photo:nil]; break;
         case SS17TextCopy: [self copyRecognizedText:text]; break;
         case SS17TextTranslate:
             [self chooseTranslation:text];
@@ -1702,7 +1758,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     });
     _actions.showsMenuAsPrimaryAction = NO;
     _actions.accessibilityHint = @"轻点识别并分享选中内容，长按显示更多操作";
-    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
+    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,[self aiToolForPhoto:nil],nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {
         _translate = SSTool(@"翻译", @"character.book.closed", ^{ [weak chooseTranslation:[weak ocrInput]]; });

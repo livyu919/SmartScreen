@@ -45,6 +45,21 @@
   },
   "products": [
     {
+      "id": "service",
+      "name": "smartscreentranslated",
+      "type": "executable",
+      "objcARC": true,
+      "frameworks": [
+        "Foundation",
+        "Security",
+        "Network"
+      ],
+      "sources": [
+        "Service/*.m"
+      ],
+      "entitlements": "SmartScreen.entitlements"
+    },
+    {
       "id": "tweak",
       "type": "dylib",
       "name": "SmartScreen",
@@ -117,6 +132,32 @@
     "steps": [
       {
         "type": "compile",
+        "product": "service"
+      },
+      {
+        "type": "link",
+        "product": "service"
+      },
+      {
+        "type": "lipo",
+        "product": "service"
+      },
+      {
+        "type": "dsym",
+        "product": "service"
+      },
+      {
+        "type": "strip",
+        "product": "service",
+        "style": "non-global"
+      },
+      {
+        "type": "sign",
+        "product": "service",
+        "identity": "adhoc"
+      },
+      {
+        "type": "compile",
         "product": "tweak"
       },
       {
@@ -176,7 +217,11 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.2.5",
+    "version": "1.4.8",
+    "maintainerScripts": {
+      "postinst": "Service/postinst",
+      "prerm": "Service/prerm"
+    },
     "description": "本机识屏、选词复制和按需在线翻译。",
     "icon": "https://raw.githubusercontent.com/livyu919/SmartScreen/main/apelin-icon.png",
     "author": "Liv",
@@ -186,6 +231,16 @@
       "preferenceloader"
     ],
     "layout": [
+      {
+        "path": "/usr/libexec/smartscreentranslated",
+        "product": "service"
+      },
+      {
+        "path": "/Library/LaunchDaemons/com.user.smartscreen.translate.plist",
+        "file": "Service/Daemon.plist",
+        "substitutePrefix": true,
+        "mode": "0644"
+      },
       {
         "path": "/Library/PreferenceBundles/SmartScreenPrefs.bundle",
         "product": "prefs"
@@ -202,8 +257,8 @@
     ],
     "tweakFilter": {
       "dylib": "tweak",
-      "bundles": [
-        "com.apple.UIKit"
+      "classes": [
+        "UIApplication"
       ]
     }
   }

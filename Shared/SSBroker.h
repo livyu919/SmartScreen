@@ -12,11 +12,11 @@ static inline dispatch_block_t SSCallBrokerWithFlags(NSDictionary *body, uint64_
     BOOL probe = [body[@"op"] isEqual:@"ping"];
     NSDictionary *(^failure)(xpc_object_t) = ^NSDictionary *(xpc_object_t event) {
         NSString *code = event == XPC_ERROR_CONNECTION_INVALID ? @"无效" : event == XPC_ERROR_CONNECTION_INTERRUPTED ? @"中断" : @"异常";
-        return @{@"error":[NSString stringWithFormat:@"本机翻译连接%@（%@）",code, flags ? @"系统域" : @"用户域"]};
+        return @{@"error":[NSString stringWithFormat:@"智慧识屏本机服务连接%@（%@）",code, flags ? @"系统域" : @"用户域"]};
     };
     xpc_connection_t connection = create ? create("com.user.smartscreen.translate", queue, flags) : nil;
     if (!encoded || !connection) {
-        dispatch_async(dispatch_get_main_queue(), ^{ callback(@{@"error":@"无法连接本机翻译服务"}); });
+        dispatch_async(dispatch_get_main_queue(), ^{ callback(@{@"error":@"无法连接智慧识屏本机服务"}); });
         return ^{};
     }
     __block BOOL done = NO;
@@ -37,12 +37,16 @@ static inline dispatch_block_t SSCallBrokerWithFlags(NSDictionary *body, uint64_
         size_t length = 0;
         const void *bytes = xpc_get_type(response) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_data(response,"body",&length) : NULL;
         id result = bytes && length <= 262144 ? [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL] : nil;
-        finish([result isKindOfClass:NSDictionary.class] ? result : @{@"error":@"本机翻译服务不可用或回复无效。"});
+        finish([result isKindOfClass:NSDictionary.class] ? result : @{@"error":@"智慧识屏本机服务不可用或回复无效。"});
     });
-    int64_t timeout = (probe || [body[@"op"] isEqual:@"status"]) ? 2 : 22;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeout * NSEC_PER_SEC),queue,^{ finish(@{@"error":@"本机翻译服务响应超时。"}); });
+    int64_t timeout = (probe || [body[@"op"] isEqual:@"status"]) ? 2 : ([body[@"op"] isEqual:@"ai"] ? 65 : 22);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeout * NSEC_PER_SEC),queue,^{ finish(@{@"error":@"智慧识屏本机服务响应超时。"}); });
     return ^{ dispatch_async(queue, ^{ finish(nil); }); };
 }
 static inline dispatch_block_t SSCallBroker(NSDictionary *body, void (^callback)(NSDictionary *)) {
+#if defined(APELIN_BOOTSTRAP_ROOTHIDE)
     return SSCallBrokerWithFlags(body, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED, callback);
+#else
+    return SSCallBrokerWithFlags(body, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED, callback);
+#endif
 }

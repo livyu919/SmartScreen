@@ -13,6 +13,8 @@
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>默认翻译引擎</string><key>action</key><string>chooseEngine:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>全屏翻译设置</string><key>action</key><string>chooseFullTranslation:</string></dict>
 <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>显示翻译按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>translationButtons</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>AI 助手</string><key>footerText</key><string>在这里配置 AI 接口、密钥和模型。识屏时，轻点分词或单张大图底栏的「AI」选择功能。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>AI 设置</string><key>action</key><string>chooseAI:</string></dict>
 <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>悬浮球外观</string><key>footerText</key><string>自定义图片只保存圆形缩略图，供启用识屏的应用显示。</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>悬浮球样式</string><key>action</key><string>chooseBallStyle:</string></dict>
 <dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>从相册选择图片</string><key>action</key><string>chooseBallImage:</string></dict>

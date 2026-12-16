@@ -331,8 +331,8 @@
     _menuButtons = buttons;
     _menu.layer.cornerRadius = 13; _menu.layer.cornerCurve = kCACornerCurveContinuous;
     _menu.layer.shadowRadius = 6; _menu.layer.shadowOpacity = .09; _menu.layer.shadowOffset = CGSizeMake(0,2);
-    NSArray *titles = @[@"复制",@"全选",@"翻译",@"百科",@"分享打开"];
-    NSArray *actions = @[@(SS17TextCopy),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
+    NSArray *titles = @[@"复制",@"全选",@"翻译",@"百科",@"分享打开",@"AI"];
+    NSArray *actions = @[@(SS17TextCopy),@(SS17TextAI),@(SS17TextAll),@(SS17TextTranslate),@(SS17TextEncyclopedia),@(SS17TextWeb)];
     for (NSNumber *key in actions) {
         NSInteger action = key.integerValue;
         if (action == SS17TextTranslate && !_allowsTranslation) continue;

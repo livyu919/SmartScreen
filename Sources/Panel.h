@@ -10,8 +10,11 @@ static inline NSDictionary *SSLocal(void) {
 }
 
 @class SS17ScanLine;
+void SSAIForget(UIWindow *window);
 @interface SS17Panel : UIView
 @property(nonatomic,strong) UIImage *visiblePage;
+@property(nonatomic,weak) UIImage *aiPhoto;
+- (void)aiDrop:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
 @property(nonatomic) BOOL douyinPlayback;
 @property(nonatomic,copy) void (^webQR)(void);
 - (void)receiveWebQR:(UIImage *)image error:(NSString *)error;
