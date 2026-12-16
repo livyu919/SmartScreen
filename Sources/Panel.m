@@ -2,7 +2,6 @@
 #import "SSAIDrag.h"
 #import <objc/runtime.h>
 #import "../Shared/SSBroker.h"
-#import "SSDirectAI.h"
 #import "SSDouyinVideo.h"
 #import "SSWebAddress.h"
 #import <WebKit/WebKit.h>
@@ -50,10 +49,22 @@ static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
         }];
         if (!tile.CGImage) return nil;
         VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
-        request.recognitionLanguages = @[@"zh-Hans",@"en-US"];
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+        request.usesLanguageCorrection = YES;
+        if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
+        NSError *languageError = nil;
+        NSArray<NSString *> *supported = [VNRecognizeTextRequest supportedRecognitionLanguagesForTextRecognitionLevel:VNRequestTextRecognitionLevelAccurate revision:request.revision error:&languageError];
+        NSMutableArray<NSString *> *languages = [NSMutableArray array];
+        for (NSString *wanted in @[@"zh-Hans", @"zh-Hant", @"en-US"]) {
+            if ([supported containsObject:wanted]) [languages addObject:wanted];
+        }
+        if (languages.count) request.recognitionLanguages = languages;
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:tile.CGImage options:@{}];
-        if (![handler performRequests:@[request] error:nil]) return nil;
+        NSError *recognitionError = nil;
+        if (![handler performRequests:@[request] error:&recognitionError]) {
+            os_log_error(OS_LOG_DEFAULT, "SmartScreen image OCR failed: %{public}@", recognitionError.localizedDescription ?: languageError.localizedDescription ?: @"Vision request failed");
+            return nil;
+        }
         for (VNRecognizedTextObservation *item in request.results) {
             // Overlap lets Vision see whole lines; each strip owns only its center region.
             CGFloat y = top + (1-CGRectGetMidY(item.boundingBox))*(bottom-top);

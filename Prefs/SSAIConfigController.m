@@ -1,12 +1,12 @@
 #import <UIKit/UIKit.h>
-#import "SSAIService.h"
 #import "../Shared/SSBroker.h"
+#import "SSAIService.h"
 
 @interface SSAIConfigController : UITableViewController
 @end
 @implementation SSAIConfigController {
     NSUserDefaults *_prefs;
-    NSURLSessionDataTask *_task;
+    dispatch_block_t _task;
     NSUInteger _generation;
 }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -18,27 +18,26 @@
 - (void)cancel { ++_generation; [_task cancel]; _task=nil; self.navigationItem.rightBarButtonItem=nil; self.title=@"AI 设置"; }
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self cancel]; }
 - (NSString *)base { return SSAIBase([_prefs stringForKey:@"SSAIEndpoint"]); }
-- (void)authorize:(BOOL)allow {
-    NSString *key=@"", *model=[_prefs stringForKey:@"SSAIModel"];
-    if (allow && (!model.length || SSAISecret(self.base,nil,&key))) { [self alert:@"请先保存密钥和模型" message:nil copyable:NO]; return; }
-    NSDictionary *request=@{@"op":@"aiSave",@"key":key,@"model":allow ? model : @"",@"base":allow ? self.base : @"https://api.openai.com/v1"};
-    SSCallBroker(request,^(NSDictionary *response){
-        if (!response[@"ok"]) [self alert:allow ? @"拖动授权失败" : @"代理撤销失败" message:response[@"error"] ?: @"请检查本机服务" copyable:NO];
-        else [self alert:allow ? @"已授权拖动调用" : @"已撤销拖动授权" message:nil copyable:NO];
-    });
-}
-- (NSInteger)tableView:(__unused UITableView *)tv numberOfRowsInSection:(__unused NSInteger)s { return 11; }
+- (NSInteger)tableView:(__unused UITableView *)tv numberOfRowsInSection:(__unused NSInteger)s { return 9; }
 - (NSString *)tableView:(__unused UITableView *)tv titleForFooterInSection:(__unused NSInteger)s {
-    return @"支持 OpenAI 兼容接口。使用 KaikeyAI 时先填写其 HTTPS 地址，再保存对应密钥。更换地址会清除旧密钥和模型。测试连接只读取模型列表。\n\n授权后本机代理另存一份密钥，前台应用可通过代理调用模型，可能产生费用。更换配置请先撤销授权并重新授权。选中词块或打开单图后长按拖动，松手后确认发送。";
+    return @"支持 OpenAI 兼容接口。API 地址、模型与提示词保存在智慧识屏插件设置中；API Key 由插件写入本机专用钥匙串组，SpringBoard 桌宠宿主读取同一凭据并使用 NSURLSession 请求。更换地址会清除旧密钥和模型。测试连接及获取模型列表也由 SpringBoard 发起 HTTPS 请求。\n\n识屏时，选中词块或打开单图后长按拖动，松手确认发送。发送前显示内容与费用提示。AI 请求可能产生费用。";
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell=[tv dequeueReusableCellWithIdentifier:@"ai"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ai"];
-    cell.textLabel.text = @[@"API 地址",@"API Key",@"清除密钥",@"手动填写模型",@"获取并选择模型",@"测试连接",@"自定义提示词",@"粘贴选文并处理",@"已缓存模型",@"授权前台应用拖动调用 AI",@"撤销拖动授权"][path.row];
+    cell.textLabel.text = @[@"API 地址",@"API Key",@"清除密钥",@"手动填写模型",@"获取并选择模型",@"测试连接",@"自定义提示词",@"粘贴选文并处理",@"已缓存模型"][path.row];
     cell.detailTextLabel.text=nil; cell.detailTextLabel.numberOfLines=2;
     cell.textLabel.textColor=path.row==2 ? UIColor.systemRedColor : UIColor.labelColor;
     switch (path.row) {
         case 0: cell.detailTextLabel.text=self.base; break;
-        case 1: cell.detailTextLabel.text=SSAISecret(self.base,nil,NULL)==0 ? @"已保存 · 点击替换" : @"未配置或钥匙串不可用"; break;
+        case 1: {
+            NSString *base=self.base;
+            SSCallBroker(@{@"op":@"aiKeyStatus",@"base":base,@"model":@""},^(NSDictionary *response){
+                UITableViewCell *current=[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+                if (current) current.detailTextLabel.text=[response[@"configured"] boolValue] ? @"已保存 · 点击替换" : @"未配置";
+            });
+            cell.detailTextLabel.text=@"检查中…";
+            break;
+        }
         case 3: cell.detailTextLabel.text=[_prefs stringForKey:@"SSAIModel"]; break;
         case 6: cell.detailTextLabel.text=[_prefs stringForKey:@"SSAIPrompt"]; break;
         case 7: cell.detailTextLabel.text=@"翻译、总结、润色、解释、自定义"; break;
@@ -53,11 +52,14 @@
     [a addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
+- (void)configureModel:(NSString *)model {
+    SSCallBroker(@{@"op":@"aiConfigure",@"base":self.base,@"model":model ?: @""},^(__unused NSDictionary *response){});
+}
 - (void)pick:(NSArray *)models {
     if (!models.count) { [self alert:@"暂无模型" message:@"请获取模型或手动填写。" copyable:NO]; return; }
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"选择模型" message:nil preferredStyle:UIAlertControllerStyleAlert];
     for (NSString *m in models) [a addAction:[UIAlertAction actionWithTitle:m style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *x){
-        [self->_prefs setObject:m forKey:@"SSAIModel"]; [self.tableView reloadData];
+        [self->_prefs setObject:m forKey:@"SSAIModel"]; [self configureModel:m]; [self.tableView reloadData];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
@@ -68,15 +70,18 @@
     self.title=@"请求中…";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
     __weak typeof(self) weak=self;
-    _task=[SSAIService request:self.base model:[_prefs stringForKey:@"SSAIModel"] prompt:prompt text:text done:^(id result,NSString *issue){
+    NSDictionary *request=@{@"op":@"aiRequest",@"mode":test ? @"test" : (text ? @"chat" : @"models"),@"base":self.base,@"model":[_prefs stringForKey:@"SSAIModel"] ?: @"",@"prompt":prompt ?: @"",@"text":text ?: @""};
+    _task=SSCallBroker(request,^(NSDictionary *response){
         SSAIConfigController *page=weak;
         if (!page || page->_generation!=ticket) return;
         [page cancel];
+        id result=response[@"result"];
+        NSString *issue=response[@"error"];
         if (issue) [page alert:@"请求失败" message:issue copyable:NO];
         else if (text) [page alert:@"AI 结果" message:result copyable:YES];
-        else if (test) [page alert:@"模型接口连接成功" message:@"未测试对话权限，未发送选文。" copyable:NO];
+        else if (test) [page alert:@"模型接口连接成功" message:@"已通过本机服务验证模型对话请求。" copyable:NO];
         else { [page->_prefs setObject:result forKey:@"SSAIFetchedModels"]; [page pick:result]; }
-    }];
+    });
 }
 - (void)chooseTask:(NSString *)text {
     NSString *model=[_prefs stringForKey:@"SSAIModel"];
@@ -91,6 +96,15 @@
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
+- (void)saveKey:(NSString *)key removing:(BOOL)remove {
+    NSString *value=remove ? @"" : key;
+    if (!remove && (!value.length || [value rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound)) { [self alert:@"密钥不能为空或包含空白" message:nil copyable:NO]; return; }
+    NSDictionary *request=@{@"op":@"aiSave",@"base":self.base,@"model":@"",@"key":value};
+    SSCallBroker(request,^(NSDictionary *response){
+        if (!response[@"ok"]) [self alert:remove ? @"清除密钥失败" : @"保存密钥失败" message:response[@"error"] ?: @"请检查本机服务和钥匙串" copyable:NO];
+        else { [self.tableView reloadData]; [self alert:remove ? @"密钥已清除" : @"密钥已由本机服务保存" message:nil copyable:NO]; }
+    });
+}
 - (void)save:(NSString *)value row:(NSInteger)i {
     if (i==7) { [self chooseTask:value]; return; }
     NSString *v=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -98,22 +112,33 @@
         NSString *base=SSAIBase(v);
         if (!base) { [self alert:@"请输入有效的 HTTPS 地址" message:nil copyable:NO]; return; }
         if ([base isEqual:self.base]) return;
-        OSStatus s=SSAISecret(self.base,@"",NULL);
-        if (s && s!=errSecItemNotFound) { [self alert:@"无法删除原密钥" message:nil copyable:NO]; return; }
-        [_prefs removeObjectForKey:@"SSAIModel"]; [_prefs removeObjectForKey:@"SSAIFetchedModels"];
-        [_prefs setObject:base forKey:@"SSAIEndpoint"];
-    } else if (i==1 || i==2) {
-        if (i==1 && (!v.length || [v rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound)) { [self alert:@"密钥不能为空或包含空白" message:nil copyable:NO]; return; }
-        OSStatus status=SSAISecret(self.base,i==2 ? @"" : v,NULL);
-        if (status && !(i==2 && status==errSecItemNotFound)) [self alert:@"钥匙串操作失败" message:[NSString stringWithFormat:@"错误 %d",(int)status] copyable:NO];
-    } else [_prefs setObject:v forKey:i==3 ? @"SSAIModel" : @"SSAIPrompt"];
-    if (i<=2) [self authorize:NO];
+        NSDictionary *clear=@{@"op":@"aiSave",@"base":self.base,@"model":@"",@"key":@""};
+        SSCallBroker(clear,^(NSDictionary *response){
+            if (!response[@"ok"]) { [self alert:@"无法清除原密钥" message:response[@"error"] ?: @"请检查本机服务" copyable:NO]; return; }
+            SSCallBroker(@{@"op":@"aiConfigure",@"base":self.base,@"model":@""},^(__unused NSDictionary *cleared){
+                [self->_prefs removeObjectForKey:@"SSAIModel"]; [self->_prefs removeObjectForKey:@"SSAIFetchedModels"];
+                [self->_prefs setObject:base forKey:@"SSAIEndpoint"];
+                [self configureModel:@""];
+                [self.tableView reloadData];
+            });
+        });
+        return;
+    } else if (i==1) {
+        [self saveKey:v removing:NO];
+        return;
+    } else if (i==2) {
+        [self saveKey:@"" removing:YES];
+        return;
+    } else {
+        NSString *model=i==3 ? v : [_prefs stringForKey:@"SSAIModel"] ?: @"";
+        [_prefs setObject:v forKey:i==3 ? @"SSAIModel" : @"SSAIPrompt"];
+        if (i==3) [self configureModel:model];
+    }
     [self.tableView reloadData];
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tv deselectRowAtIndexPath:path animated:YES]; if (_task) return;
     NSInteger i=path.row;
-    if (i==9 || i==10) { [self authorize:i==9]; return; }
     if (i==4 || i==5) { [self run:nil prompt:nil test:i==5]; return; }
     if (i==8) { [self pick:[_prefs arrayForKey:@"SSAIFetchedModels"]]; return; }
     UIAlertController *a=[UIAlertController alertControllerWithTitle:[tv cellForRowAtIndexPath:path].textLabel.text message:i==0 ? @"更改接口会清除旧密钥和模型" : (i==1 ? self.base : nil) preferredStyle:UIAlertControllerStyleAlert];

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectID": "2a936d86-1e54-4809-93a7-b7a4b4985ea4",
+  "projectID": "6ab555b3-f329-4e74-abd1-028a35008df0",
   "kind": "tweak",
   "template": {
     "extensionID": "wiki.qaq.apelin.dev.tweak",
@@ -70,6 +70,7 @@
         "Sources"
       ],
       "objcARC": true,
+      "entitlements": "SmartScreen.entitlements",
       "frameworks": [
         "Foundation",
         "UIKit",
@@ -217,7 +218,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.4.9",
+    "version": "1.6.1",
     "maintainerScripts": {
       "postinst": "Service/postinst",
       "prerm": "Service/prerm"

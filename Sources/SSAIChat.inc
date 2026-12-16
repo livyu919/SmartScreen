@@ -80,21 +80,30 @@ static void SSChatAppend(NSMutableAttributedString *doc, NSString *text, NSData 
     if (bytes>2900000) { retry(@"图片总量过大，请清空上文再试"); return; }
     NSMutableDictionary *turn=[@{@"text":question} mutableCopy]; if (jpeg) turn[@"jpeg"]=jpeg;
     __weak typeof(self) weak=self;
-    NSString *configError=nil; NSDictionary *info=SSDirectAIInfo(&configError);
-    if (!info) { retry(configError ?: @"请先配置 AI 模型"); return; }
-    NSString *summary=[NSString stringWithFormat:@"%@ · %@\n将发送上页全部 %lu 轮问答及本次问题，共 %lu 张图，可能收费。%@\n\n%@",info[@"base"],info[@"model"],(unsigned long)history.count,(unsigned long)images,images ? @"需视觉模型。" : @"",question];
-    [self aiPrompt:@"确认对话内容" detail:summary photo:photo button:@"确认发送" run:^{
-        SS17Panel *owner=weak; if (![owner canUseOCR] || (photo && ![owner isCurrentPhoto:photo]) || (history.count && objc_getAssociatedObject(owner.window,&SSChatKey)!=history)) return;
-        __weak UIView *loading=[owner aiPrompt:@"问 AI" detail:@"正在直接连接模型…" photo:nil button:nil run:nil];
-        NSURLSessionDataTask *task=SSDirectAIRequest(@"问 AI",question,jpeg,history,^(id result,NSString *issue){
-            SS17Panel *panel=weak; if (![panel canUseOCR] || panel->_aiModal!=loading) return;
-            if (issue || ![result isKindOfClass:NSString.class] || ![result length]) { retry(issue ?: @"未收到回答"); return; }
-            turn[@"answer"]=result;
-            NSMutableArray *updated=[history mutableCopy]; [updated addObject:turn.copy];
-            if (updated.count>8) [updated removeObjectAtIndex:0];
-            objc_setAssociatedObject(panel.window,&SSChatKey,updated.copy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [panel chatEditor:nil photo:nil jpeg:nil draft:@"" error:@"可在下方追问 · 仅保留最近 8 轮"];
-        });
-        owner->_aiCancel=^{ [task cancel]; };
-    }];
+    __block dispatch_block_t cancelInfo=nil;
+    cancelInfo=SSCallBroker(@{@"op":@"aiInfo"},^(NSDictionary *infoReply){
+        SS17Panel *panel=weak;
+        if (![panel canUseOCR] || panel->_aiModal==nil) return;
+        NSDictionary *info=infoReply[@"base"] && infoReply[@"model"] ? infoReply : nil;
+        if (!info) { retry(infoReply[@"error"] ?: @"请先在 AI 设置中配置模型和密钥"); return; }
+        NSString *summary=[NSString stringWithFormat:@"%@ · %@\n将发送上页全部 %lu 轮问答及本次问题，共 %lu 张图，可能收费。%@\n\n%@",info[@"base"],info[@"model"],(unsigned long)history.count,(unsigned long)images,images ? @"需视觉模型。" : @"",question];
+        [panel aiPrompt:@"确认对话内容" detail:summary photo:photo button:@"确认发送" run:^{
+            SS17Panel *owner=weak; if (![owner canUseOCR] || (photo && ![owner isCurrentPhoto:photo]) || (history.count && objc_getAssociatedObject(owner.window,&SSChatKey)!=history)) return;
+            __weak UIView *loading=[owner aiPrompt:@"问 AI" detail:@"正在通过本机代理连接模型…" photo:nil button:nil run:nil];
+            NSMutableDictionary *request=[@{@"op":@"aiSpringBoard",@"action":@"问 AI",@"text":question,@"history":history,@"base":info[@"base"],@"model":info[@"model"]} mutableCopy];
+            if (jpeg.length) request[@"jpeg"]=jpeg;
+            dispatch_block_t cancel=SSCallBroker(request,^(NSDictionary *reply){
+                SS17Panel *current=weak; if (![current canUseOCR] || current->_aiModal!=loading) return;
+                id result=reply[@"result"]; NSString *issue=reply[@"error"];
+                if (issue || ![result isKindOfClass:NSString.class] || ![result length]) { retry(issue ?: @"未收到回答"); return; }
+                turn[@"answer"]=result;
+                NSMutableArray *updated=[history mutableCopy]; [updated addObject:turn.copy];
+                if (updated.count>8) [updated removeObjectAtIndex:0];
+                objc_setAssociatedObject(current.window,&SSChatKey,updated.copy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [current chatEditor:nil photo:nil jpeg:nil draft:@"" error:@"可在下方追问 · 仅保留最近 8 轮"];
+            });
+            owner->_aiCancel=cancel;
+        }];
+    });
+    self->_aiCancel=^{ if (cancelInfo) cancelInfo(); };
 }

@@ -12,7 +12,7 @@ static NSString *SSAIBase(NSString *input) {
 }
 // Keep the endpoint and key together. A changed URL must never inherit a key.
 static OSStatus SSAISecret(NSString *base, NSString *update, NSString **out) {
-    NSMutableDictionary *q = [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrService:@"com.user.smartscreen.ai",(__bridge id)kSecAttrAccount:@"APIKey",(__bridge id)kSecAttrSynchronizable:@NO} mutableCopy];
+    NSMutableDictionary *q = [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrAccessGroup:@"com.user.smartscreen.translation",(__bridge id)kSecAttrService:@"com.user.smartscreen.ai",(__bridge id)kSecAttrAccount:@"APIKey",(__bridge id)kSecAttrSynchronizable:@NO} mutableCopy];
     if (update) {
         if (!update.length) return SecItemDelete((__bridge CFDictionaryRef)q);
         NSData *d = [NSJSONSerialization dataWithJSONObject:@[base,update] options:0 error:nil];
