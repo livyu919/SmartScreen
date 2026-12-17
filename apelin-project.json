@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectID": "6ab555b3-f329-4e74-abd1-028a35008df0",
+  "projectID": "a3ddccb4-c5d5-41ec-add7-7de460abcd0e",
   "kind": "tweak",
   "template": {
     "extensionID": "wiki.qaq.apelin.dev.tweak",
@@ -46,6 +46,9 @@
   "products": [
     {
       "id": "service",
+      "headerSearchPaths": [
+        "Shared"
+      ],
       "name": "smartscreentranslated",
       "type": "executable",
       "objcARC": true,
@@ -218,7 +221,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.6.1",
+    "version": "1.6.2",
     "maintainerScripts": {
       "postinst": "Service/postinst",
       "prerm": "Service/prerm"

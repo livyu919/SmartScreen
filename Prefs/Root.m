@@ -262,10 +262,6 @@ static NSData *SSBallThumbnail(NSURL *url) {
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
-- (void)chooseAI:(__unused PSSpecifier *)row {
-    UIViewController *page = [NSClassFromString(@"SSAIConfigController") new];
-    if (page) [self.navigationController pushViewController:page animated:YES];
-}
 - (void)chooseFullTranslation:(__unused PSSpecifier *)row {
     [self.navigationController pushViewController:[SSFullSettings new] animated:YES];
 }

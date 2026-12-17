@@ -1,5 +1,5 @@
 #import "Panel.h"
-#import "SSAIDrag.h"
+#import "SSDragTray.h"
 #import <objc/runtime.h>
 #import "../Shared/SSBroker.h"
 #import "SSDouyinVideo.h"
@@ -100,7 +100,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 - (void)previewCurrentPicture;
 - (void)copyRecognizedText:(NSString *)text;
 - (void)finishDragCopy:(NSString *)text;
-- (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button;
+- (void)runDragAction:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
 - (void)presentCopyBar;
 - (void)editImage:(UIImage *)image;
 - (void)closePhoto;
@@ -110,9 +110,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 @implementation SS17Panel {
     UIStackView *_stack;
     UICollectionView *_words;
-    SSAIDrag *_aiDrag;
-    UIView *_aiModal;
-    dispatch_block_t _aiCancel;
+    SSDragTray *_dragTray;
     UIFont *_wordFont;
     UIView *_surface;
     UIButton *_handle, *_selectAll;
@@ -431,8 +429,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }];
 }
 #include "SSPanelTranslation.inc"
-#include "SSAIChat.inc"
-#include "SSAIPanel.inc"
 #include "SSFullTranslation.inc"
 - (void)translationPreferenceChanged:(__unused NSNotification *)note {
     _inlineSelection.allowsTranslation = YES;
@@ -461,13 +457,10 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak SS17Panel *targetPanel = self;
     _translate.menu = nil;
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
-    if (s.length) [items insertObject:[UIAction actionWithTitle:@"复制选文给 AI" image:[UIImage systemImageNamed:@"sparkles"] identifier:nil handler:^(__unused UIAction *action){
+    if (s.length) [items insertObject:[UIAction actionWithTitle:@"复制选文" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action){
         SS17Panel *p = targetPanel;
         if (!p.window || ![p canUseOCR]) return;
-        NSString *selected = p.selection;
-        if (!selected.length) return;
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":selected}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
-        [p showNotice:@"已复制，请到设置 → 智慧识屏 → AI 设置粘贴" success:YES];
+        [p copyRecognizedText:p.selection];
     }] atIndex:0];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
@@ -776,20 +769,20 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 - (void)dragWords:(UIGestureRecognizer *)pan {
     if (!_words || pan.view != _words || _sheetView || _copyBar) return;
     if ([pan isKindOfClass:UILongPressGestureRecognizer.class]) {
-        if (pan.state == UIGestureRecognizerStateBegan && !_aiDrag && !_aiModal && [self canUseOCR]) {
+        if (pan.state == UIGestureRecognizerStateBegan && !_dragTray && [self canUseOCR]) {
             NSUInteger start = [self wordAtPoint:[pan locationInView:_words]];
             if (start < _ranges.count) {
-                _aiDrag = [SSAIDrag begin:pan image:NO];
-                if (_aiDrag && ![_picked containsIndex:start]) {
+                _dragTray = [SSDragTray begin:pan image:NO];
+                if (_dragTray && ![_picked containsIndex:start]) {
                     _picked = [NSMutableIndexSet indexSetWithIndex:start];
                     [self refresh];
                 }
             }
         }
-        if (_aiDrag) {
-            NSString *choice=[_aiDrag move:pan];
-            if (pan.state>=UIGestureRecognizerStateEnded) _aiDrag=nil;
-            if (choice && self.selection.length) [self aiDrop:choice text:self.selection photo:nil];
+        if (_dragTray) {
+            NSString *choice=[_dragTray move:pan];
+            if (pan.state>=UIGestureRecognizerStateEnded) _dragTray=nil;
+            if (choice && self.selection.length) [self runDragAction:choice text:self.selection photo:nil];
             return;
         }
     }
@@ -1085,19 +1078,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             button.configuration = cfg;
         }
     }
-    UIButton *ai = Button(@"AI", ^{
-        SS17Panel *panel = weak;
-        if (![panel canUseOCR]) return;
-        NSString *selection = panel->_inlineSelection.selectedText;
-        NSString *message = selection.length ? selection : panel->_pageText;
-        if (message.length) [panel aiDrop:@"AI" text:message photo:nil];
-        else [panel showNotice:@"暂无可用文字" success:NO];
-    });
-    UIButtonConfiguration *aiStyle = [UIButtonConfiguration plainButtonConfiguration];
-    aiStyle.title = @"AI";
-    ai.configuration = aiStyle;
-    ai.accessibilityLabel = @"AI 面板";
-    tools = [@[ai] arrayByAddingObjectsFromArray:tools];
     for (UIButton *tool in tools) {
         UIButtonConfiguration *style = tool.configuration;
         style.titleLineBreakMode = NSLineBreakByClipping;
@@ -1415,7 +1395,6 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     preview.layer.cornerRadius = 14; preview.layer.cornerCurve = kCACornerCurveContinuous;
     preview.userInteractionEnabled = YES; preview.isAccessibilityElement = YES;
     preview.accessibilityLabel = title.text;
-    if (self.aiPhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(aiDragPhoto:)]];
     preview.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:preview];
     if (_pictures.count > 1) {
         for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {
@@ -1448,7 +1427,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
     UIButton *share = SSTool(@"分享",@"square.and.arrow.up",^{ [weak sharePhoto:photo]; });
     UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
-    NSMutableArray *photoTools = [@[read,[self aiToolForPhoto:photo],copy,edit,save,share,more] mutableCopy];
+    NSMutableArray *photoTools = [@[read,copy,edit,save,share,more] mutableCopy];
     UIStackView *tools = Row(photoTools);
     tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
     SS17GlassBackdrop(tools,14); tools.layer.cornerRadius = 14;
@@ -1710,11 +1689,41 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     [self webView:web didFailProvisionalNavigation:navigation withError:error];
 }
+- (void)runDragAction:(NSString *)action text:(NSString *)text photo:(UIImage *)photo {
+    if (![self canUseOCR]) return;
+    if ([action isEqual:@"复制"]) { [self copyRecognizedText:text]; return; }
+    if ([action isEqual:@"分享"]) { [self shareItem:photo ?: text fromButton:_shareSelection]; return; }
+    if ([action isEqual:@"提取文字"]) { if (photo) [self readPreview:photo]; return; }
+    if ([action isEqual:@"翻译"]) { if (text.length) [self chooseTranslation:text]; return; }
+    if ([action isEqual:@"全选"]) { [_picked addIndexesInRange:NSMakeRange(0,_ranges.count)]; [self refresh]; return; }
+    if ([action isEqual:@"百科"] || [action isEqual:@"搜索"]) {
+        NSString *term=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!term.length) return;
+        NSString *query=[action isEqual:@"百科"] ? [@"site:baike.baidu.com " stringByAppendingString:term] : term;
+        NSURL *url=SSBrowserSearchURL(query);
+        if (url) [self openSearchSheet:url title:[action isEqual:@"百科"] ? @"百科" : @"百度搜索"];
+        else [self showNotice:@"搜索词过长" success:NO];
+        return;
+    }
+    if ([action isEqual:@"复制图片"]) {
+        if (![self isCurrentPhoto:photo]) return;
+        NSData *jpeg=UIImageJPEGRepresentation(photo,.9);
+        if (!jpeg.length) return;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.jpeg":jpeg}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+        return;
+    }
+    if ([action isEqual:@"百度识图"] || [action isEqual:@"Lens"]) {
+        if (![self isCurrentPhoto:photo]) return;
+        NSURL *url=[NSURL URLWithString:[action isEqual:@"Lens"] ? @"https://lens.google.com/" : @"https://graph.baidu.com/"];
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.jpeg":UIImageJPEGRepresentation(photo,.9) ?: NSData.data}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }
+}
+
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button {
     if (![self canUseOCR] || !text.length || _copyBar || _photoLayer || _sheetView || !_surface.hidden ||
         _inlineSelection.hidden || ![button isDescendantOfView:_inlineSelection]) return;
     switch (action) {
-        case SS17TextAI: [self aiDrop:@"AI" text:text photo:nil]; break;
         case SS17TextCopy: [self copyRecognizedText:text]; break;
         case SS17TextTranslate:
             [self chooseTranslation:text];
@@ -1770,7 +1779,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     });
     _actions.showsMenuAsPrimaryAction = NO;
     _actions.accessibilityHint = @"轻点识别并分享选中内容，长按显示更多操作";
-    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,[self aiToolForPhoto:nil],nil];
+    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {
         _translate = SSTool(@"翻译", @"character.book.closed", ^{ [weak chooseTranslation:[weak ocrInput]]; });

@@ -12,7 +12,7 @@
 
 typedef NS_ENUM(NSInteger, SS17TextCommand) {
     SS17TextCopy, SS17TextAll, SS17TextTranslate,
-    SS17TextEncyclopedia, SS17TextWeb, SS17TextAI
+    SS17TextEncyclopedia, SS17TextWeb
 };
 
 @interface SS17ScanSelection : UIView

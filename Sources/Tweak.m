@@ -403,10 +403,10 @@ static BOOL SSScanStillValid(UIWindow *w, UIView *target, BOOL playback, CGRect 
     return w && target == w && !SSPageInRect(w,NO,crop) && CGRectEqualToRect(crop,SSTencentPhoto(w));
 }
 
-#import "SSAIDrag.h"
+#import "SSDragTray.h"
 @interface SS17Edge : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIView *dragSource;
-@property(nonatomic,strong) SSAIDrag *dragTray;
+@property(nonatomic,strong) SSDragTray *dragTray;
 @property(nonatomic,weak) UIImage *dragPhoto;
 @property(nonatomic,copy) NSString *dragText;
 @property(nonatomic,weak) UIWindow *view;
@@ -764,7 +764,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         _dragPhoto=[v isKindOfClass:UIImageView.class] ? [(UIImageView *)v image] : nil;
         _dragText=_dragPhoto ? nil : [(UILabel *)v text];
         if (!_dragText.length && !_dragPhoto) return;
-        _dragTray=[SSAIDrag begin:g image:_dragPhoto!=nil];
+        _dragTray=[SSDragTray begin:g image:_dragPhoto!=nil];
     }
     NSString *action=[_dragTray move:g];
     if (g.state<UIGestureRecognizerStateEnded) return;
@@ -773,9 +773,9 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!action || !v || v.window!=w || _panel || _requests || _imageScanActive || PageBlock(w,NO)) return;
     if (photo ? ([(UIImageView *)v image]!=photo || !SSImageViewer(w)) : (!text || ![text isEqual:[(UILabel *)v text]])) return;
     SS17Panel *panel=[[SS17Panel alloc] initWithFrame:w.bounds]; _panel=panel; _ball.hidden=YES; [w addSubview:panel];
-    if (photo) { panel.aiPhoto=photo; [panel offerPictures:@[photo] texts:@[@""]]; }
+    if (photo) { [panel offerPictures:@[photo] texts:@[@""]]; }
     else [panel display:text codes:@[]];
-    [panel layoutIfNeeded]; [panel aiDrop:action text:text photo:photo];
+    [panel layoutIfNeeded]; [panel runDragAction:action text:text photo:photo];
 }
 - (void)attach:(UIWindow *)window {
     self.view = window;
@@ -784,7 +784,6 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
 - (void)deactivate:(NSNotification *)note {
     if (([note.name isEqual:UIWindowDidResignKeyNotification] || [note.name isEqual:UIWindowDidBecomeHiddenNotification]) && note.object != self.view) return;
     if ([note.object isKindOfClass:UIScene.class] && note.object != self.view.windowScene) return;
-    SSAIForget(self.view);
     [_dragTray removeFromSuperview]; _dragTray=nil; _dragText=nil; _dragPhoto=nil; _dragSource=nil;
     [self detachBall];
     BOOL transient = [note.name isEqual:UIApplicationWillResignActiveNotification] ||
@@ -958,7 +957,6 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
-    BOOL singlePreview=target==w && !videoFrame && regions.count==1 && SSImageViewer(w);
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
@@ -1039,7 +1037,6 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             edge.panel = panel;
             [window addSubview:panel];
             edge.imageScanActive = NO;
-            if (singlePreview) panel.aiPhoto=pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
             panel.douyinPlayback = douyin && videoFrame && target == window;
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {

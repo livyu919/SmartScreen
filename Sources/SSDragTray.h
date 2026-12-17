@@ -1,6 +1,6 @@
 #pragma once
 #import "Panel.h"
-@interface SSAIDrag : UIView
+@interface SSDragTray : UIView
 @property(nonatomic,copy) NSArray<NSString *> *names;
 @property(nonatomic) CGPoint origin;
 @property(nonatomic,strong) NSArray<UILabel *> *targets;
