@@ -1073,7 +1073,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
                 return;
             }
             if(!success){edge.imageScanActive=NO;[edge refreshButton];[edge hint:visionError.localizedDescription ?: @"图片识别失败，请打开原图或框选识别"];return;}
-            if(!text.length && !codes.count && !pictures.count){[edge hint:@"没有识别到图片文字，请打开原图或框选区域"];return;}
+            if(!text.length && !codes.count && !pictures.count){edge.imageScanActive=NO;[edge refreshButton];[edge hint:@"没有识别到图片文字，请打开原图或框选区域"];return;}
             SS17Panel *panel = [[SS17Panel alloc] initWithFrame:window.bounds];
             edge.ball.hidden = YES;
             edge.panel = panel;
