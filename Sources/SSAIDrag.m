@@ -1,13 +1,13 @@
-#import "SSDragTray.h"
-@implementation SSDragTray
+#import "SSAIDrag.h"
+@implementation SSAIDrag
 + (instancetype)begin:(UIGestureRecognizer *)g image:(BOOL)image {
     UIWindow *w=g.view.window; if (!w) return nil;
     CGPoint p=[g locationInView:w];
     CGFloat width=MIN(390,w.bounds.size.width-24);
     CGFloat y=p.y>CGRectGetMidY(w.bounds) ? MAX(w.safeAreaInsets.top+8,p.y-192) : MIN(CGRectGetHeight(w.bounds)-w.safeAreaInsets.bottom-124,p.y+55);
-    SSDragTray *d=[[self alloc] initWithFrame:CGRectMake((w.bounds.size.width-width)/2,y,width,116)];
+    SSAIDrag *d=[[self alloc] initWithFrame:CGRectMake((w.bounds.size.width-width)/2,y,width,116)];
     d.userInteractionEnabled=NO; d.origin=p;
-    d.names=image ? @[@"提取文字",@"搜索",@"复制图片",@"百度识图",@"Lens",@"分享"] : @[@"翻译",@"搜索",@"复制",@"分享",@"全选",@"百科"];
+    d.names=image ? @[@"图片解析",@"图片翻译",@"提取文字",@"百度识图",@"Lens",@"复制图片",@"问 AI",@"新对话"] : @[@"AI",@"AI 分词",@"翻译",@"总结",@"润色",@"解释",@"搜索",@"复制",@"分享",@"新对话"];
     SS17GlassBackdrop(d,24);
     NSMutableArray *targets=[NSMutableArray array];
     NSInteger n=d.names.count/2; CGFloat step=(width-12)/n;

@@ -8,7 +8,6 @@
 #import "../Shared/SSBallPolicy.h"
 #import <notify.h>
 #import <Vision/Vision.h>
-#import "SSVisionOCR.h"
 #import <WebKit/WebKit.h>
 #import <os/log.h>
 #import <substrate.h>
@@ -64,7 +63,7 @@ static BOOL SSImageViewer(UIWindow *w) {
                 remaining--;
                 if (![v isKindOfClass:UIImageView.class] || v.hidden || v.alpha < .95) continue;
                 UIImageView *iv = (UIImageView *)v;
-                if (!iv.image || iv.image.isSymbolImage) continue;
+                if (!iv.image || iv.isAnimating || iv.image.images.count || iv.image.isSymbolImage) continue;
                 if (hit != host && ![hit isDescendantOfView:iv]) continue;
                 CGRect shown = CGRectIntersection(w.bounds,[v convertRect:v.bounds toView:w]);
                 if (!CGRectIsEmpty(shown) && shown.size.width >= scene.size.width*.86 &&
@@ -221,7 +220,7 @@ static BOOL SSOverlayCheck(UIWindow *w, CGRect crop, UIWindow **candidate, NSStr
         UIViewController *root = other.rootViewController;
         // YYTextEffectWindow can forward rootViewController to the app window.
         // That controller's presented photo belongs to w, not the effect plane.
-        if (!other.isKeyWindow && other.windowLevel < UIWindowLevelAlert &&
+        if (!CGRectIsNull(crop) && !other.isKeyWindow && other.windowLevel < UIWindowLevelAlert &&
             [NSStringFromClass(other.class) isEqual:@"YYTextEffectWindow"] &&
             ![root isKindOfClass:UIAlertController.class] && !UnsafeName(root)) {
             UIViewController *presented = root.presentedViewController;
@@ -235,9 +234,10 @@ static BOOL SSOverlayCheck(UIWindow *w, CGRect crop, UIWindow **candidate, NSStr
             if (stage) *stage = shared ? @"预览归属" : @"独立控制器";
             if (!presented || (shared && top.viewIfLoaded.window == w && ![top isKindOfClass:UIAlertController.class] && !UnsafeName(top))) {
                 if (stage) *stage = @"文字特效层";
-                // YYTextEffectWindow only forwards text hit-testing. Its displayed
-                // chat image belongs to the underlying key window; inspect pixels there.
-                continue;
+                int remaining = 384;
+                CGRect area = [other convertRect:CGRectInset(crop,-2,-2) fromWindow:w];
+                if (!CGRectIsEmpty(area) && SSClearCrop(other.layer,area,0,&remaining)) continue;
+                return YES;
             }
         }
         if (root.presentedViewController || UnsafeName(root)) return YES;
@@ -329,16 +329,8 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
     CGSize s = CGSizeZero;
     BOOL fit = view.contentMode == UIViewContentModeScaleAspectFit;
     UIImageView *native = [view isKindOfClass:UIImageView.class] ? (UIImageView *)view : nil;
-    UIImage *photo=native.image;
-    if (photo.isSymbolImage) return;
-    if (photo && (native.isAnimating || photo.images.count)) {
-        photo=SSStaticOCRFrame(photo);
-        if(!photo)return;
-    }
-    if (!photo && native && native.image.CIImage) {
-        photo=SSStaticOCRFrame(native.image);
-        if(!photo)return;
-    }
+    UIImage *photo = native.image;
+    if (native.isAnimating || photo.isSymbolImage || photo.images.count) return;
     if (photo) {
         s = photo.size;
     } else {
@@ -379,21 +371,8 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
         }
         if (SSViewerName(name)) viewer = YES;
     }
-    // When the hit-tested view is a real UIImageView, its image pixels are
-    // direct evidence of a photo even inside chat/comment containers. Keep the
-    // stricter size/centering gates for inferred layer.contents snapshots.
-    double photoX=r.origin.x-bounds.origin.x,photoY=r.origin.y-bounds.origin.y;
-    double screenW=bounds.size.width,screenH=bounds.size.height;
-    BOOL directImageView=native && photo && direct;
-    NSString *hostBundle=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
-    if(directImageView && ([hostBundle isEqual:@"com.tencent.mqq"] || [hostBundle isEqual:@"com.tencent.xin"]))viewer=YES;
-    BOOL candidate=SSPhotoCandidate(photoX,photoY,r.size.width,r.size.height,screenW,screenH,viewer,direct&&photo!=nil);
-    if(directImageView && !candidate){
-        double width=r.size.width/screenW,height=r.size.height/screenH;
-        double dx=fabs((photoX+r.size.width*.5)/screenW-.5),dy=fabs((photoY+r.size.height*.5)/screenH-.5);
-        candidate=width>=.24 && height>=.08 && width<=1.001 && height<=1.001 && dx<=.38 && dy<=.42;
-    }
-    if(!candidate)return;
+    if (!SSPhotoCandidate(r.origin.x-bounds.origin.x,r.origin.y-bounds.origin.y,r.size.width,r.size.height,
+                          bounds.size.width,bounds.size.height,viewer,direct && photo != nil)) return;
     CGFloat area = r.size.width*r.size.height;
     NSUInteger position = 0;
     for (NSValue *item in out) {
@@ -421,14 +400,13 @@ static CGRect SSTencentPhoto(UIWindow *w) {
 }
 static BOOL SSScanStillValid(UIWindow *w, UIView *target, BOOL playback, CGRect crop) {
     if (CGRectIsNull(crop)) return SSValidTarget(w,target,playback);
-    if(!w||target!=w||!CGRectEqualToRect(crop,SSTencentPhoto(w)))return NO;
-    return !SSPageInRect(w,NO,crop);
+    return w && target == w && !SSPageInRect(w,NO,crop) && CGRectEqualToRect(crop,SSTencentPhoto(w));
 }
 
-#import "SSDragTray.h"
+#import "SSAIDrag.h"
 @interface SS17Edge : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIView *dragSource;
-@property(nonatomic,strong) SSDragTray *dragTray;
+@property(nonatomic,strong) SSAIDrag *dragTray;
 @property(nonatomic,weak) UIImage *dragPhoto;
 @property(nonatomic,copy) NSString *dragText;
 @property(nonatomic,weak) UIWindow *view;
@@ -786,7 +764,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         _dragPhoto=[v isKindOfClass:UIImageView.class] ? [(UIImageView *)v image] : nil;
         _dragText=_dragPhoto ? nil : [(UILabel *)v text];
         if (!_dragText.length && !_dragPhoto) return;
-        _dragTray=[SSDragTray begin:g image:_dragPhoto!=nil];
+        _dragTray=[SSAIDrag begin:g image:_dragPhoto!=nil];
     }
     NSString *action=[_dragTray move:g];
     if (g.state<UIGestureRecognizerStateEnded) return;
@@ -795,9 +773,9 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!action || !v || v.window!=w || _panel || _requests || _imageScanActive || PageBlock(w,NO)) return;
     if (photo ? ([(UIImageView *)v image]!=photo || !SSImageViewer(w)) : (!text || ![text isEqual:[(UILabel *)v text]])) return;
     SS17Panel *panel=[[SS17Panel alloc] initWithFrame:w.bounds]; _panel=panel; _ball.hidden=YES; [w addSubview:panel];
-    if (photo) { [panel markSinglePhoto:photo]; [panel offerPictures:@[photo] texts:@[@""]]; }
+    if (photo) { panel.aiPhoto=photo; [panel offerPictures:@[photo] texts:@[@""]]; }
     else [panel display:text codes:@[]];
-    [panel layoutIfNeeded]; [panel runDragAction:action text:text photo:photo];
+    [panel layoutIfNeeded]; [panel aiDrop:action text:text photo:photo];
 }
 - (void)attach:(UIWindow *)window {
     self.view = window;
@@ -806,6 +784,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
 - (void)deactivate:(NSNotification *)note {
     if (([note.name isEqual:UIWindowDidResignKeyNotification] || [note.name isEqual:UIWindowDidBecomeHiddenNotification]) && note.object != self.view) return;
     if ([note.object isKindOfClass:UIScene.class] && note.object != self.view.windowScene) return;
+    SSAIForget(self.view);
     [_dragTray removeFromSuperview]; _dragTray=nil; _dragText=nil; _dragPhoto=nil; _dragSource=nil;
     [self detachBall];
     BOOL transient = [note.name isEqual:UIApplicationWillResignActiveNotification] ||
@@ -903,35 +882,9 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         }
     }
     CGRect crop = CGRectNull;
-    NSString *bundleID=NSBundle.mainBundle.bundleIdentifier.lowercaseString;
-    BOOL tencentHost=[bundleID isEqual:@"com.tencent.mqq"] || [bundleID isEqual:@"com.tencent.xin"];
-    // Full-screen image viewers and chat comment sheets can render their photo
-    // below a transparent YYTextEffectWindow. Find one unambiguous large image
-    // from the key window before asking the overlay checker to block the scan.
-    if(tencentHost && SSImageViewer(w)) {
-        NSMutableArray<NSValue *> *largeImages=[NSMutableArray array];int photoBudget=6000;
-        SSPictureRects(w,w,w.bounds,largeImages,&photoBudget,0,YES);
-        if(photoBudget>0 && largeImages.count==1) {
-            CGRect candidate=largeImages.firstObject.CGRectValue;
-            if(CGRectContainsRect(w.bounds,candidate) && candidate.size.width>=w.bounds.size.width*.45 && candidate.size.height>=w.bounds.size.height*.12)
-                crop=candidate;
-        }
-            if(!CGRectIsNull(crop) && blockReason) {
-                UIWindow *other=nil;NSString *stage=nil;
-                if(SSOverlayCheck(w,crop,&other,&stage) && stage && ![stage isEqual:@"文字特效层"]) {
-                    crop=CGRectNull;
-                } else blockReason=nil;
-            }
-    }
-    if(CGRectIsNull(crop) && [blockReason isEqual:@"当前页面有其他窗口遮挡，请关闭后重试"]) {
+    if ([blockReason isEqual:@"当前页面有其他窗口遮挡，请关闭后重试"]) {
         crop = SSTencentPhoto(w);
-        if (!CGRectIsNull(crop)) {
-            blockReason=SSPageInRect(w,NO,crop);
-            if([blockReason isEqual:@"当前页面有其他窗口遮挡，请关闭后重试"]) {
-                UIWindow *overlap=nil;NSString *overlayStage=nil;
-                if(!SSOverlayCheck(w,crop,&overlap,&overlayStage) || [overlayStage isEqual:@"文字特效层"])blockReason=nil;
-            }
-        }
+        if (!CGRectIsNull(crop)) blockReason = SSPageInRect(w,NO,crop);
         NSString *bid = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
         if ([blockReason isEqual:@"当前页面有其他窗口遮挡，请关闭后重试"] && ([bid isEqual:@"com.tencent.mqq"] || [bid isEqual:@"com.tencent.xin"])) {
             UIWindow *other = nil;
@@ -954,7 +907,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     CGRect bounds = target.bounds;
     CGRect visible = CGRectIsNull(crop) ? CGRectIntersection(bounds,[target convertRect:w.bounds fromView:w]) : crop;
     CGSize size = visible.size;
-    if (CGRectIsNull(visible) || CGRectIsEmpty(visible)) return;
+    if (CGRectIsNull(visible) || MIN(size.width,size.height) < 80) return;
     CGRect scanFrame = [target convertRect:visible toView:w];
     UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
     fmt.scale = MIN(w.windowScene.screen.scale, 2600/MAX(size.width,size.height));
@@ -1005,10 +958,12 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
-    BOOL singlePreview=target==w && CGRectIsNull(crop) && !videoFrame && regions.count==1 && SSImageViewer(w) && !tencentHost;
+    BOOL singlePreview=target==w && !videoFrame && regions.count==1 && SSImageViewer(w);
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
-    VNRecognizeTextRequest *ocr = SSMakeTextOCRRequest();
+    VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
+    ocr.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    ocr.recognitionLanguages = @[@"zh-Hans", @"en-US"];
     VNDetectBarcodesRequest *qr = [VNDetectBarcodesRequest new];
     qr.symbologies = @[VNBarcodeSymbologyQR];
     NSArray *job = @[ocr,qr]; _requests = job;
@@ -1025,10 +980,8 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
-        NSError *visionError=nil;
-        BOOL completed = [handler performRequests:job error:&visionError];
-        BOOL success = completed && ocr.results != nil;
-        if(!success) os_log_error(TweakLog(), "SmartScreen %{public}s screenshot OCR failed: %{public}@", APELIN_BUILD_ID, visionError.localizedDescription ?: @"Vision returned no OCR result");
+        BOOL completed = [handler performRequests:job error:nil];
+        BOOL success = completed || ocr.results != nil;
         NSMutableArray *lines = [NSMutableArray array], *codes = [NSMutableArray array];
         NSMutableArray<SS17ScanLine *> *rows = [NSMutableArray array];
         for (VNRecognizedTextObservation *item in ocr.results) {
@@ -1053,13 +1006,8 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             CGRect px = CGRectIntegral(CGRectApplyAffineTransform(r,CGAffineTransformMakeScale(image.scale,image.scale)));
             px = CGRectIntersection(extent,px);
             if (!SSValidPixelCrop(px.origin.x,px.origin.y,px.size.width,px.size.height,extent.size.width,extent.size.height)) continue;
-            BOOL fullFramePhoto = CGRectEqualToRect(px,extent) && singlePreview;
-            if (CGRectEqualToRect(px,extent) && !fullFramePhoto) continue;
-            if (fullFramePhoto) {
-                [pictures addObject:image];
-                [captions addObject:@""];
-                continue;
-            }
+            // The panel already includes the complete rendered page.
+            if (CGRectEqualToRect(px,extent)) continue;
             CGImageRef crop = CGImageCreateWithImageInRect(image.CGImage,px);
             if (!crop) continue;
             [pictures addObject:[UIImage imageWithCGImage:crop scale:image.scale orientation:UIImageOrientationUp]];
@@ -1086,17 +1034,15 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
                 [edge hint:@"窗口状态已改变，请重新识屏"];
                 return;
             }
-            BOOL previewOnly = singlePreview && (!success || (!text.length && !codes.count));
-            if (!success && !previewOnly) {edge.imageScanActive=NO;[edge refreshButton];[edge hint:visionError.localizedDescription ?: @"图片识别失败，请打开原图或框选识别"];return;}
-            if(!text.length && !codes.count && !pictures.count && !previewOnly){edge.imageScanActive=NO;[edge refreshButton];[edge hint:@"没有识别到图片文字，请打开原图或框选区域"];return;}
             SS17Panel *panel = [[SS17Panel alloc] initWithFrame:window.bounds];
             edge.ball.hidden = YES;
             edge.panel = panel;
             [window addSubview:panel];
             edge.imageScanActive = NO;
+            if (singlePreview) panel.aiPhoto=pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
             panel.douyinPlayback = douyin && videoFrame && target == window;
             // Only full-window scans have a matching, exportable background.
-            if (target == window || rows.count || codes.count || singlePreview) {
+            if (target == window || rows.count || codes.count) {
                 CGRect region = target == window && CGRectIsNull(crop) ? CGRectNull : [panel convertRect:scanFrame fromView:window];
                 [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];

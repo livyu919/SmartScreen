@@ -24,10 +24,11 @@ static inline dispatch_block_t SSCallBrokerWithFlags(NSDictionary *body, uint64_
     });
     BOOL probe = [body[@"op"] isEqual:@"ping"];
     NSString *operation = [body[@"op"] isKindOfClass:NSString.class] ? body[@"op"] : @"invalid";
+    BOOL selectionAI = [operation isEqual:@"aiInfo"] || [operation isEqual:@"ai"] || [operation isEqual:@"aiRequest"] || [operation isEqual:@"aiSpringBoard"] || [operation isEqual:@"aiSpringBoardResult"];
     NSDictionary *(^failure)(xpc_object_t) = ^NSDictionary *(xpc_object_t event) {
         NSString *code = event == XPC_ERROR_CONNECTION_INVALID ? @"invalid" : event == XPC_ERROR_CONNECTION_INTERRUPTED ? @"interrupted" : @"other";
         char *description = event ? xpc_copy_description(event) : NULL;
-        os_log_error(SSBrokerLog(), "SmartScreen %{public}s xpc error op=%{public}@ category=%{public}@ flags=%llu description=%{public}.160s", APELIN_BUILD_ID, operation, code, (unsigned long long)flags, description ?: "(none)");
+        if (selectionAI) os_log_error(SSBrokerLog(), "SmartScreen %{public}s xpc error op=%{public}@ category=%{public}@ flags=%llu description=%{public}.160s", APELIN_BUILD_ID, operation, code, (unsigned long long)flags, description ?: "(none)");
         free(description);
         NSString *localized = event == XPC_ERROR_CONNECTION_INVALID ? @"无效" : event == XPC_ERROR_CONNECTION_INTERRUPTED ? @"中断" : @"异常";
         return @{@"error":[NSString stringWithFormat:@"智慧识屏本机服务连接%@（%@）",localized, flags ? @"系统域" : @"用户域"]};
@@ -64,7 +65,7 @@ static inline dispatch_block_t SSCallBrokerWithFlags(NSDictionary *body, uint64_
         id result = bytes && length <= 262144 ? [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL] : nil;
         finish([result isKindOfClass:NSDictionary.class] ? result : @{@"error":@"智慧识屏本机服务不可用或回复无效。"});
     });
-    int64_t timeout = (probe || [body[@"op"] isEqual:@"status"]) ? 2 : 22;
+    int64_t timeout = (probe || [body[@"op"] isEqual:@"status"]) ? 2 : (([body[@"op"] isEqual:@"ai"] || [body[@"op"] isEqual:@"aiSpringBoard"] || [body[@"op"] isEqual:@"aiRequest"]) ? 65 : 22);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeout * NSEC_PER_SEC),queue,^{ finish(@{@"error":@"智慧识屏本机服务响应超时。"}); });
     return ^{ dispatch_async(queue, ^{ finish(nil); }); };
 }

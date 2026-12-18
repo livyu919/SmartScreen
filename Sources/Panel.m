@@ -1,5 +1,5 @@
 #import "Panel.h"
-#import "SSDragTray.h"
+#import "SSAIDrag.h"
 #import <objc/runtime.h>
 #import "../Shared/SSBroker.h"
 #import "SSDouyinVideo.h"
@@ -7,7 +7,6 @@
 #import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
 #import <Vision/Vision.h>
-#import "SSVisionOCR.h"
 #import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
 #import "SSTranslateRouter.h"
@@ -31,41 +30,47 @@ static void (^SSBeginPhotoExport(UIWindowScene *scene))(void) {
     };
 }
 
-static NSString *SSReadFullImage(UIImage *source, NSProgress *task) {
-    UIImage *photo=SSStaticOCRFrame(source);
-    if(!photo || task.cancelled)return nil;
-    CGSize size=photo.size;
-    if(size.width<=0||size.height<=0)return nil;
-    // Keep text legible at 2400 px wide, lowering scale only for unusually
-    // tall strips so OCR work stays bounded rather than refusing tall screenshots.
-    CGFloat scale=MIN(photo.scale,2400.0/MAX(1,size.width));
-    CGFloat planned=ceil(size.height*scale/2200.0);
-    if(planned>128)scale=MIN(scale,128.0*2200.0/size.height);
-    if(!isfinite(scale)||scale<=0)return nil;
-    CGFloat pixelWidth=ceil(size.width*scale),pixelHeight=ceil(size.height*scale);
-    if(!isfinite(pixelWidth)||!isfinite(pixelHeight)||pixelWidth<=0||pixelHeight<=0||pixelWidth*pixelHeight>320000000.0)return nil;
-    NSUInteger count=(NSUInteger)ceil(pixelHeight/2200.0);
-    if(count==0||count>128)return nil;
-    NSMutableArray *lines=[NSMutableArray array];
-    UIGraphicsImageRendererFormat *format=UIGraphicsImageRendererFormat.defaultFormat;format.scale=scale;format.opaque=YES;
-    for(NSUInteger i=0;i<count;i++){@autoreleasepool{
-        if(task.cancelled)return nil;
-        CGFloat start=floor(pixelHeight*i/count),end=floor(pixelHeight*(i+1)/count);
-        CGFloat top=MAX(0,start-160),bottom=MIN(pixelHeight,end+160);
-        CGSize tileSize=CGSizeMake(pixelWidth/scale,(bottom-top)/scale);
-        UIImage *tile=[[[UIGraphicsImageRenderer alloc]initWithSize:tileSize format:format]imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
-            // Scale the entire image into the strip renderer so orientation metadata is baked into pixels.
-            [photo drawInRect:CGRectMake(0,-top/scale,size.width,size.height)];
+static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
+    CGSize size = photo.size;
+    CGFloat scale = MIN(photo.scale, 2400.0 / MAX(1,size.width));
+    CGFloat height = size.height * scale;
+    if (height <= 0 || height > 64000 || size.width <= 0) return nil;
+    NSUInteger count = ceil(height / 2200.0);
+    NSMutableArray *lines = [NSMutableArray array];
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = scale;
+    for (NSUInteger i=0; i<count; i++) { @autoreleasepool {
+        if (task.cancelled) return nil;
+        CGFloat start = floor(height*i/count), end = floor(height*(i+1)/count);
+        CGFloat top = MAX(0,start-160), bottom = MIN(height,end+160);
+        CGSize tileSize = CGSizeMake(size.width,(bottom-top)/scale);
+        UIImage *tile = [[[UIGraphicsImageRenderer alloc] initWithSize:tileSize format:format] imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
+            [photo drawAtPoint:CGPointMake(0,-top/scale)];
         }];
-        if(!tile.CGImage)return nil;
-        VNRecognizeTextRequest *request=SSMakeTextOCRRequest();
-        VNImageRequestHandler *handler=[[VNImageRequestHandler alloc]initWithCGImage:tile.CGImage options:@{}];
-        NSError *error=nil;
-        if(![handler performRequests:@[request] error:&error]){os_log_error(OS_LOG_DEFAULT,"SmartScreen image OCR failed: %{public}@",error.localizedDescription ?: @"Vision request failed");return nil;}
-        for(VNRecognizedTextObservation *item in request.results){
-            CGFloat y=top+(1-CGRectGetMidY(item.boundingBox))*(bottom-top);
-            if(y<start||(i+1<count&&y>=end))continue;
-            NSString *line=[item topCandidates:1].firstObject.string;if(line.length)[lines addObject:line];
+        if (!tile.CGImage) return nil;
+        VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
+        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+        request.usesLanguageCorrection = YES;
+        if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
+        NSError *languageError = nil;
+        NSArray<NSString *> *supported = [VNRecognizeTextRequest supportedRecognitionLanguagesForTextRecognitionLevel:VNRequestTextRecognitionLevelAccurate revision:request.revision error:&languageError];
+        NSMutableArray<NSString *> *languages = [NSMutableArray array];
+        for (NSString *wanted in @[@"zh-Hans", @"zh-Hant", @"en-US"]) {
+            if ([supported containsObject:wanted]) [languages addObject:wanted];
+        }
+        if (languages.count) request.recognitionLanguages = languages;
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:tile.CGImage options:@{}];
+        NSError *recognitionError = nil;
+        if (![handler performRequests:@[request] error:&recognitionError]) {
+            os_log_error(OS_LOG_DEFAULT, "SmartScreen image OCR failed: %{public}@", recognitionError.localizedDescription ?: languageError.localizedDescription ?: @"Vision request failed");
+            return nil;
+        }
+        for (VNRecognizedTextObservation *item in request.results) {
+            // Overlap lets Vision see whole lines; each strip owns only its center region.
+            CGFloat y = top + (1-CGRectGetMidY(item.boundingBox))*(bottom-top);
+            if (y < start || (i+1<count && y >= end)) continue;
+            NSString *line = [item topCandidates:1].firstObject.string;
+            if (line.length) [lines addObject:line];
         }
     }}
     return [lines componentsJoinedByString:@"\n"];
@@ -80,7 +85,6 @@ void SS17GlassBackdrop(UIView *host, CGFloat radius) {
 static UIViewController *SSPhotoPresenter(UIWindow *window);
 
 @interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
-@property(nonatomic,strong) UIImage *singlePhoto;
 - (void)chooseTranslation:(NSString *)text;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
 - (void)showPageText;
@@ -90,14 +94,13 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 - (void)closeSearchConfirmation;
 - (void)recognizeCrop:(UIImage *)crop;
 - (void)readPreview:(UIImage *)photo;
-- (void)dragSinglePhoto:(UILongPressGestureRecognizer *)gesture;
 - (void)showPicture:(NSUInteger)index;
 - (void)showOverview;
 - (void)updateHighlights;
 - (void)previewCurrentPicture;
 - (void)copyRecognizedText:(NSString *)text;
 - (void)finishDragCopy:(NSString *)text;
-- (void)runDragAction:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
+- (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button;
 - (void)presentCopyBar;
 - (void)editImage:(UIImage *)image;
 - (void)closePhoto;
@@ -107,7 +110,9 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 @implementation SS17Panel {
     UIStackView *_stack;
     UICollectionView *_words;
-    SSDragTray *_dragTray;
+    SSAIDrag *_aiDrag;
+    UIView *_aiModal;
+    dispatch_block_t _aiCancel;
     UIFont *_wordFont;
     UIView *_surface;
     UIButton *_handle, *_selectAll;
@@ -426,6 +431,8 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }];
 }
 #include "SSPanelTranslation.inc"
+#include "SSAIChat.inc"
+#include "SSAIPanel.inc"
 #include "SSFullTranslation.inc"
 - (void)translationPreferenceChanged:(__unused NSNotification *)note {
     _inlineSelection.allowsTranslation = YES;
@@ -454,10 +461,13 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak SS17Panel *targetPanel = self;
     _translate.menu = nil;
     NSMutableArray *items = [NSMutableArray arrayWithArray:_pageActions];
-    if (s.length) [items insertObject:[UIAction actionWithTitle:@"复制选文" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action){
+    if (s.length) [items insertObject:[UIAction actionWithTitle:@"复制选文给 AI" image:[UIImage systemImageNamed:@"sparkles"] identifier:nil handler:^(__unused UIAction *action){
         SS17Panel *p = targetPanel;
         if (!p.window || ![p canUseOCR]) return;
-        [p copyRecognizedText:p.selection];
+        NSString *selected = p.selection;
+        if (!selected.length) return;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":selected}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+        [p showNotice:@"已复制，请到设置 → 智慧识屏 → AI 设置粘贴" success:YES];
     }] atIndex:0];
     if (_picked.count) [items addObject:[UIAction actionWithTitle:@"取消选择" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__unused UIAction *action){ [targetPanel clearSelection]; }]];
     _actions.menu = [UIMenu menuWithChildren:items];
@@ -766,20 +776,20 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
 - (void)dragWords:(UIGestureRecognizer *)pan {
     if (!_words || pan.view != _words || _sheetView || _copyBar) return;
     if ([pan isKindOfClass:UILongPressGestureRecognizer.class]) {
-        if (pan.state == UIGestureRecognizerStateBegan && !_dragTray && [self canUseOCR]) {
+        if (pan.state == UIGestureRecognizerStateBegan && !_aiDrag && !_aiModal && [self canUseOCR]) {
             NSUInteger start = [self wordAtPoint:[pan locationInView:_words]];
             if (start < _ranges.count) {
-                _dragTray = [SSDragTray begin:pan image:NO];
-                if (_dragTray && ![_picked containsIndex:start]) {
+                _aiDrag = [SSAIDrag begin:pan image:NO];
+                if (_aiDrag && ![_picked containsIndex:start]) {
                     _picked = [NSMutableIndexSet indexSetWithIndex:start];
                     [self refresh];
                 }
             }
         }
-        if (_dragTray) {
-            NSString *choice=[_dragTray move:pan];
-            if (pan.state>=UIGestureRecognizerStateEnded) _dragTray=nil;
-            if (choice && self.selection.length) [self runDragAction:choice text:self.selection photo:nil];
+        if (_aiDrag) {
+            NSString *choice=[_aiDrag move:pan];
+            if (pan.state>=UIGestureRecognizerStateEnded) _aiDrag=nil;
+            if (choice && self.selection.length) [self aiDrop:choice text:self.selection photo:nil];
             return;
         }
     }
@@ -898,9 +908,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (!text.length || ![self canUseOCR]) return;
     [self shareItem:text fromButton:_shareSelection];
 }
-- (void)markSinglePhoto:(UIImage *)photo {
-    self.singlePhoto = photo;
-}
 - (void)offerPictures:(NSArray<UIImage *> *)pictures texts:(NSArray<NSString *> *)texts {
     if (!pictures.count || pictures.count != texts.count) return;
     _pictures = pictures.copy; _captions = texts.copy; _pictureIndex = 0;
@@ -910,9 +917,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (!_source || _sheetView || _copyBar || _photoLayer || _exportingPhoto || ![self canUseOCR]) return;
     NSItemProvider *provider = nil;
     for (NSItemProvider *item in providers) {
-        if (![item canLoadObjectOfClass:UIImage.class]) continue;
-        provider = item;
-        break;
+        if ([item canLoadObjectOfClass:UIImage.class]) { provider = item; break; }
     }
     if (!provider) { [self showNotice:@"没有可用的图片" success:NO]; return; }
     [_fullTask cancel];
@@ -922,21 +927,20 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak typeof(self) weak = self;
     [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, __unused NSError *error){
         UIImage *photo = [(id)object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
-        UIImage *ocrFrame = SSStaticOCRFrame(photo);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            NSString *text = photo ? SSReadFullImage(ocrFrame ?: photo,task) : nil;
+            NSString *text = photo && !photo.images.count ? SSReadFullImage(photo,task) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 SS17Panel *panel = weak;
                 if (!panel || panel->_fullTask != task || task.cancelled) return;
                 panel->_fullTask = nil;
                 if (![panel canUseOCR] || panel->_sheetView) { title.text = @"已取消识别"; return; }
-                if (!photo || !ocrFrame || photo.size.width <= 0 || photo.size.height <= 0) {
-                    title.text = @"无法读取图片或动画帧"; return;
+                if (!photo || photo.images.count || photo.size.width <= 0 || photo.size.height <= 0) {
+                    title.text = @"无法读取静态图片"; return;
                 }
                 NSMutableArray *images = panel->_pictures.mutableCopy ?: [NSMutableArray array];
                 NSMutableArray *texts = panel->_captions.mutableCopy ?: [NSMutableArray array];
                 if (panel->_hasFullImage) { [images removeObjectAtIndex:0]; [texts removeObjectAtIndex:0]; }
-                [images insertObject:ocrFrame atIndex:0]; [texts insertObject:text ?: @"" atIndex:0];
+                [images insertObject:photo atIndex:0]; [texts insertObject:text ?: @"" atIndex:0];
                 panel->_hasFullImage = YES;
                 [panel offerPictures:images texts:texts];
                 if (!text) [panel showNotice:@"识字失败，图片仍可保存或分享" success:NO];
@@ -960,9 +964,8 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     else [self detectQRInImage:image];
 }
 - (void)detectQRInImage:(UIImage *)image {
-    UIImage *frame=SSStaticOCRFrame(image);
-    if(!frame.CGImage){[self showNotice:@"请先粘贴或打开可解码的图片" success:NO];return;}
     if (![self canUseOCR]) return;
+    if (!image.CGImage) { [self showNotice:@"请先粘贴或打开图片" success:NO]; return; }
     [_qrTask cancel];
     VNDetectBarcodesRequest *task = [VNDetectBarcodesRequest new];
     task.symbologies = @[VNBarcodeSymbologyQR]; _qrTask = task;
@@ -970,7 +973,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIControl *layer = _photoLayer;
     BOOL inOverview = _surface.hidden;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
-        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame.CGImage options:@{}];
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
         BOOL ok = [handler performRequests:@[task] error:NULL];
         NSMutableOrderedSet *found = [NSMutableOrderedSet orderedSet];
         for (VNBarcodeObservation *ob in task.results) if (ob.payloadStringValue.length) [found addObject:ob.payloadStringValue];
@@ -1003,7 +1006,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }
     if (!partial) { [images addObject:screen]; [texts addObject:text ?: @""]; }
     _pictures = images.copy; _captions = texts.copy; _pictureIndex = 0;
-    self.singlePhoto = pictures.count == 1 ? pictures.firstObject : nil;
 
     _overview = [[UIControl alloc] initWithFrame:self.bounds];
     _overview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -1083,6 +1085,19 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             button.configuration = cfg;
         }
     }
+    UIButton *ai = Button(@"AI", ^{
+        SS17Panel *panel = weak;
+        if (![panel canUseOCR]) return;
+        NSString *selection = panel->_inlineSelection.selectedText;
+        NSString *message = selection.length ? selection : panel->_pageText;
+        if (message.length) [panel aiDrop:@"AI" text:message photo:nil];
+        else [panel showNotice:@"暂无可用文字" success:NO];
+    });
+    UIButtonConfiguration *aiStyle = [UIButtonConfiguration plainButtonConfiguration];
+    aiStyle.title = @"AI";
+    ai.configuration = aiStyle;
+    ai.accessibilityLabel = @"AI 面板";
+    tools = [@[ai] arrayByAddingObjectsFromArray:tools];
     for (UIButton *tool in tools) {
         UIButtonConfiguration *style = tool.configuration;
         style.titleLineBreakMode = NSLineBreakByClipping;
@@ -1144,16 +1159,6 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [CATransaction commit];
 }
 - (void)previewCurrentPicture { [self showPicture:_pictureIndex]; }
-- (void)dragSinglePhoto:(UILongPressGestureRecognizer *)gesture {
-    UIImageView *view = (UIImageView *)gesture.view;
-    if (![view isKindOfClass:UIImageView.class] || !self.singlePhoto || view.image != self.singlePhoto || ![self isCurrentPhoto:view.image]) return;
-    if (gesture.state == UIGestureRecognizerStateBegan) _dragTray = [SSDragTray begin:gesture image:YES];
-    NSString *action = [_dragTray move:gesture];
-    if (gesture.state < UIGestureRecognizerStateEnded) return;
-    _dragTray = nil;
-    if (!action || ![self isCurrentPhoto:view.image]) return;
-    [self runDragAction:action text:@"" photo:view.image];
-}
 - (void)showOverview {
     if (!_overview) { [self showPageText]; return; }
     [_previewTask cancel]; _previewTask = nil; _readPreview = nil;
@@ -1410,7 +1415,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     preview.layer.cornerRadius = 14; preview.layer.cornerCurve = kCACornerCurveContinuous;
     preview.userInteractionEnabled = YES; preview.isAccessibilityElement = YES;
     preview.accessibilityLabel = title.text;
-    if (self.singlePhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(dragSinglePhoto:)]];
+    if (self.aiPhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(aiDragPhoto:)]];
     preview.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:preview];
     if (_pictures.count > 1) {
         for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {
@@ -1443,7 +1448,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     [save addAction:[UIAction actionWithHandler:^(UIAction *action){ [weak savePhoto:photo button:action.sender]; }] forControlEvents:UIControlEventTouchUpInside];
     UIButton *share = SSTool(@"分享",@"square.and.arrow.up",^{ [weak sharePhoto:photo]; });
     UIButton *more = SSTool(@"更多",@"ellipsis",^{}); more.showsMenuAsPrimaryAction = YES;
-    NSMutableArray *photoTools = [@[read,copy,edit,save,share,more] mutableCopy];
+    NSMutableArray *photoTools = [@[read,[self aiToolForPhoto:photo],copy,edit,save,share,more] mutableCopy];
     UIStackView *tools = Row(photoTools);
     tools.distribution = UIStackViewDistributionFillEqually; tools.spacing = 0;
     SS17GlassBackdrop(tools,14); tools.layer.cornerRadius = 14;
@@ -1705,41 +1710,11 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     [self webView:web didFailProvisionalNavigation:navigation withError:error];
 }
-- (void)runDragAction:(NSString *)action text:(NSString *)text photo:(UIImage *)photo {
-    if (![self canUseOCR]) return;
-    if ([action isEqual:@"复制"]) { [self copyRecognizedText:text]; return; }
-    if ([action isEqual:@"分享"]) { [self shareItem:photo ?: text fromButton:_shareSelection]; return; }
-    if ([action isEqual:@"提取文字"]) { if (photo) [self readPreview:photo]; return; }
-    if ([action isEqual:@"翻译"]) { if (text.length) [self chooseTranslation:text]; return; }
-    if ([action isEqual:@"全选"]) { [_picked addIndexesInRange:NSMakeRange(0,_ranges.count)]; [self refresh]; return; }
-    if ([action isEqual:@"百科"] || [action isEqual:@"搜索"]) {
-        NSString *term=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!term.length) return;
-        NSString *query=[action isEqual:@"百科"] ? [@"site:baike.baidu.com " stringByAppendingString:term] : term;
-        NSURL *url=SSBrowserSearchURL(query);
-        if (url) [self openSearchSheet:url title:[action isEqual:@"百科"] ? @"百科" : @"百度搜索"];
-        else [self showNotice:@"搜索词过长" success:NO];
-        return;
-    }
-    if ([action isEqual:@"复制图片"]) {
-        if (![self isCurrentPhoto:photo]) return;
-        NSData *jpeg=UIImageJPEGRepresentation(photo,.9);
-        if (!jpeg.length) return;
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.jpeg":jpeg}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
-        return;
-    }
-    if ([action isEqual:@"百度识图"] || [action isEqual:@"Lens"]) {
-        if (![self isCurrentPhoto:photo]) return;
-        NSURL *url=[NSURL URLWithString:[action isEqual:@"Lens"] ? @"https://lens.google.com/" : @"https://graph.baidu.com/"];
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.jpeg":UIImageJPEGRepresentation(photo,.9) ?: NSData.data}] options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }
-}
-
 - (void)runInlineCommand:(SS17TextCommand)action text:(NSString *)text button:(UIButton *)button {
     if (![self canUseOCR] || !text.length || _copyBar || _photoLayer || _sheetView || !_surface.hidden ||
         _inlineSelection.hidden || ![button isDescendantOfView:_inlineSelection]) return;
     switch (action) {
+        case SS17TextAI: [self aiDrop:@"AI" text:text photo:nil]; break;
         case SS17TextCopy: [self copyRecognizedText:text]; break;
         case SS17TextTranslate:
             [self chooseTranslation:text];
@@ -1795,7 +1770,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     });
     _actions.showsMenuAsPrimaryAction = NO;
     _actions.accessibilityHint = @"轻点识别并分享选中内容，长按显示更多操作";
-    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,nil];
+    NSMutableArray *tools = [NSMutableArray arrayWithObjects:_copySelection,_split,[self aiToolForPhoto:nil],nil];
     _translate = nil;
     if ([SSOptions()[@"translationButtons"] boolValue]) {
         _translate = SSTool(@"翻译", @"character.book.closed", ^{ [weak chooseTranslation:[weak ocrInput]]; });
@@ -1878,7 +1853,6 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
         [center addObserver:self selector:@selector(translationPreferenceChanged:) name:@"SS17RefreshButton" object:nil];
     }
     if (!self.superview) {
-        [_dragTray removeFromSuperview]; _dragTray = nil;
         [_inlineSelection clearSelection]; _inlineSelection.onCommand = nil;
         _inlineSelection.dragCommitted = nil;
         if (_shareDismissed) {

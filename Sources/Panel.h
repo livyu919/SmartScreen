@@ -10,8 +10,11 @@ static inline NSDictionary *SSLocal(void) {
 }
 
 @class SS17ScanLine;
+void SSAIForget(UIWindow *window);
 @interface SS17Panel : UIView
 @property(nonatomic,strong) UIImage *visiblePage;
+@property(nonatomic,weak) UIImage *aiPhoto;
+- (void)aiDrop:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
 @property(nonatomic) BOOL douyinPlayback;
 @property(nonatomic,copy) void (^webQR)(void);
 - (void)receiveWebQR:(UIImage *)image error:(NSString *)error;
@@ -19,9 +22,7 @@ static inline NSDictionary *SSLocal(void) {
 - (BOOL)suspendPhotoExport;
 - (void)resumePhotoExportIfNeeded;
 - (void)offerPictures:(NSArray<UIImage *> *)pictures texts:(NSArray<NSString *> *)texts;
-- (void)markSinglePhoto:(UIImage *)photo;
 - (void)display:(NSString *)text codes:(NSArray<NSString *> *)codes;
-- (void)runDragAction:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
 - (void)presentScan:(UIImage *)screen region:(CGRect)region text:(NSString *)text codes:(NSArray<NSString *> *)codes
               lines:(NSArray<SS17ScanLine *> *)lines pictures:(NSArray<UIImage *> *)pictures captions:(NSArray<NSString *> *)captions;
 @end
