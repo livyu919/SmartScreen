@@ -80,7 +80,7 @@ void SS17GlassBackdrop(UIView *host, CGFloat radius) {
 static UIViewController *SSPhotoPresenter(UIWindow *window);
 
 @interface SS17Panel () <WKNavigationDelegate, UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIAdaptivePresentationControllerDelegate>
-@property(nonatomic,strong) UIImage *aiPhoto;
+@property(nonatomic,strong) UIImage *singlePhoto;
 - (void)chooseTranslation:(NSString *)text;
 - (void)showText:(NSString *)text codes:(NSArray<NSString *> *)codes isCode:(BOOL)isCode;
 - (void)showPageText;
@@ -90,7 +90,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window);
 - (void)closeSearchConfirmation;
 - (void)recognizeCrop:(UIImage *)crop;
 - (void)readPreview:(UIImage *)photo;
-- (void)aiDragPhoto:(UILongPressGestureRecognizer *)gesture;
+- (void)dragSinglePhoto:(UILongPressGestureRecognizer *)gesture;
 - (void)showPicture:(NSUInteger)index;
 - (void)showOverview;
 - (void)updateHighlights;
@@ -898,6 +898,9 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (!text.length || ![self canUseOCR]) return;
     [self shareItem:text fromButton:_shareSelection];
 }
+- (void)markSinglePhoto:(UIImage *)photo {
+    self.singlePhoto = photo;
+}
 - (void)offerPictures:(NSArray<UIImage *> *)pictures texts:(NSArray<NSString *> *)texts {
     if (!pictures.count || pictures.count != texts.count) return;
     _pictures = pictures.copy; _captions = texts.copy; _pictureIndex = 0;
@@ -1000,7 +1003,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     }
     if (!partial) { [images addObject:screen]; [texts addObject:text ?: @""]; }
     _pictures = images.copy; _captions = texts.copy; _pictureIndex = 0;
-    self.aiPhoto = !partial && pictures.count == 1 && pictures.firstObject.size.width * pictures.firstObject.scale == screen.size.width * screen.scale && pictures.firstObject.size.height * pictures.firstObject.scale == screen.size.height * screen.scale ? pictures.firstObject : nil;
+    self.singlePhoto = pictures.count == 1 ? pictures.firstObject : nil;
 
     _overview = [[UIControl alloc] initWithFrame:self.bounds];
     _overview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -1141,9 +1144,9 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     [CATransaction commit];
 }
 - (void)previewCurrentPicture { [self showPicture:_pictureIndex]; }
-- (void)aiDragPhoto:(UILongPressGestureRecognizer *)gesture {
+- (void)dragSinglePhoto:(UILongPressGestureRecognizer *)gesture {
     UIImageView *view = (UIImageView *)gesture.view;
-    if (![view isKindOfClass:UIImageView.class] || !self.aiPhoto || view.image != self.aiPhoto || ![self isCurrentPhoto:view.image]) return;
+    if (![view isKindOfClass:UIImageView.class] || !self.singlePhoto || view.image != self.singlePhoto || ![self isCurrentPhoto:view.image]) return;
     if (gesture.state == UIGestureRecognizerStateBegan) _dragTray = [SSDragTray begin:gesture image:YES];
     NSString *action = [_dragTray move:gesture];
     if (gesture.state < UIGestureRecognizerStateEnded) return;
@@ -1407,7 +1410,7 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     preview.layer.cornerRadius = 14; preview.layer.cornerCurve = kCACornerCurveContinuous;
     preview.userInteractionEnabled = YES; preview.isAccessibilityElement = YES;
     preview.accessibilityLabel = title.text;
-    if (self.aiPhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(aiDragPhoto:)]];
+    if (self.singlePhoto==photo) [preview addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(dragSinglePhoto:)]];
     preview.translatesAutoresizingMaskIntoConstraints = NO; [_photoLayer addSubview:preview];
     if (_pictures.count > 1) {
         for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {

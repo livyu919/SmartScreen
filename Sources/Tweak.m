@@ -795,7 +795,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!action || !v || v.window!=w || _panel || _requests || _imageScanActive || PageBlock(w,NO)) return;
     if (photo ? ([(UIImageView *)v image]!=photo || !SSImageViewer(w)) : (!text || ![text isEqual:[(UILabel *)v text]])) return;
     SS17Panel *panel=[[SS17Panel alloc] initWithFrame:w.bounds]; _panel=panel; _ball.hidden=YES; [w addSubview:panel];
-    if (photo) { [panel offerPictures:@[photo] texts:@[@""]]; }
+    if (photo) { [panel markSinglePhoto:photo]; [panel offerPictures:@[photo] texts:@[@""]]; }
     else [panel display:text codes:@[]];
     [panel layoutIfNeeded]; [panel runDragAction:action text:text photo:photo];
 }
