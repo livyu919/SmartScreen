@@ -7,6 +7,7 @@
 #import <WebKit/WebKit.h>
 #import "SSScanSelection.h"
 #import <Vision/Vision.h>
+#import "SSVisionOCR.h"
 #import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
 #import "SSTranslateRouter.h"
@@ -30,47 +31,41 @@ static void (^SSBeginPhotoExport(UIWindowScene *scene))(void) {
     };
 }
 
-static NSString *SSReadFullImage(UIImage *photo, NSProgress *task) {
-    CGSize size = photo.size;
-    CGFloat scale = MIN(photo.scale, 2400.0 / MAX(1,size.width));
-    CGFloat height = size.height * scale;
-    if (height <= 0 || height > 64000 || size.width <= 0) return nil;
-    NSUInteger count = ceil(height / 2200.0);
-    NSMutableArray *lines = [NSMutableArray array];
-    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
-    format.scale = scale;
-    for (NSUInteger i=0; i<count; i++) { @autoreleasepool {
-        if (task.cancelled) return nil;
-        CGFloat start = floor(height*i/count), end = floor(height*(i+1)/count);
-        CGFloat top = MAX(0,start-160), bottom = MIN(height,end+160);
-        CGSize tileSize = CGSizeMake(size.width,(bottom-top)/scale);
-        UIImage *tile = [[[UIGraphicsImageRenderer alloc] initWithSize:tileSize format:format] imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
-            [photo drawAtPoint:CGPointMake(0,-top/scale)];
+static NSString *SSReadFullImage(UIImage *source, NSProgress *task) {
+    UIImage *photo=SSStaticOCRFrame(source);
+    if(!photo || task.cancelled)return nil;
+    CGSize size=photo.size;
+    if(size.width<=0||size.height<=0)return nil;
+    // Keep text legible at 2400 px wide, lowering scale only for unusually
+    // tall strips so OCR work stays bounded rather than refusing tall screenshots.
+    CGFloat scale=MIN(photo.scale,2400.0/MAX(1,size.width));
+    CGFloat planned=ceil(size.height*scale/2200.0);
+    if(planned>128)scale=MIN(scale,128.0*2200.0/size.height);
+    if(!isfinite(scale)||scale<=0)return nil;
+    CGFloat pixelWidth=ceil(size.width*scale),pixelHeight=ceil(size.height*scale);
+    if(!isfinite(pixelWidth)||!isfinite(pixelHeight)||pixelWidth<=0||pixelHeight<=0||pixelWidth*pixelHeight>320000000.0)return nil;
+    NSUInteger count=(NSUInteger)ceil(pixelHeight/2200.0);
+    if(count==0||count>128)return nil;
+    NSMutableArray *lines=[NSMutableArray array];
+    UIGraphicsImageRendererFormat *format=UIGraphicsImageRendererFormat.defaultFormat;format.scale=scale;format.opaque=YES;
+    for(NSUInteger i=0;i<count;i++){@autoreleasepool{
+        if(task.cancelled)return nil;
+        CGFloat start=floor(pixelHeight*i/count),end=floor(pixelHeight*(i+1)/count);
+        CGFloat top=MAX(0,start-160),bottom=MIN(pixelHeight,end+160);
+        CGSize tileSize=CGSizeMake(pixelWidth/scale,(bottom-top)/scale);
+        UIImage *tile=[[[UIGraphicsImageRenderer alloc]initWithSize:tileSize format:format]imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
+            // Scale the entire image into the strip renderer so orientation metadata is baked into pixels.
+            [photo drawInRect:CGRectMake(0,-top/scale,size.width,size.height)];
         }];
-        if (!tile.CGImage) return nil;
-        VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
-        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-        request.usesLanguageCorrection = YES;
-        if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
-        NSError *languageError = nil;
-        NSArray<NSString *> *supported = [VNRecognizeTextRequest supportedRecognitionLanguagesForTextRecognitionLevel:VNRequestTextRecognitionLevelAccurate revision:request.revision error:&languageError];
-        NSMutableArray<NSString *> *languages = [NSMutableArray array];
-        for (NSString *wanted in @[@"zh-Hans", @"zh-Hant", @"en-US"]) {
-            if ([supported containsObject:wanted]) [languages addObject:wanted];
-        }
-        if (languages.count) request.recognitionLanguages = languages;
-        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:tile.CGImage options:@{}];
-        NSError *recognitionError = nil;
-        if (![handler performRequests:@[request] error:&recognitionError]) {
-            os_log_error(OS_LOG_DEFAULT, "SmartScreen image OCR failed: %{public}@", recognitionError.localizedDescription ?: languageError.localizedDescription ?: @"Vision request failed");
-            return nil;
-        }
-        for (VNRecognizedTextObservation *item in request.results) {
-            // Overlap lets Vision see whole lines; each strip owns only its center region.
-            CGFloat y = top + (1-CGRectGetMidY(item.boundingBox))*(bottom-top);
-            if (y < start || (i+1<count && y >= end)) continue;
-            NSString *line = [item topCandidates:1].firstObject.string;
-            if (line.length) [lines addObject:line];
+        if(!tile.CGImage)return nil;
+        VNRecognizeTextRequest *request=SSMakeTextOCRRequest();
+        VNImageRequestHandler *handler=[[VNImageRequestHandler alloc]initWithCGImage:tile.CGImage options:@{}];
+        NSError *error=nil;
+        if(![handler performRequests:@[request] error:&error]){os_log_error(OS_LOG_DEFAULT,"SmartScreen image OCR failed: %{public}@",error.localizedDescription ?: @"Vision request failed");return nil;}
+        for(VNRecognizedTextObservation *item in request.results){
+            CGFloat y=top+(1-CGRectGetMidY(item.boundingBox))*(bottom-top);
+            if(y<start||(i+1<count&&y>=end))continue;
+            NSString *line=[item topCandidates:1].firstObject.string;if(line.length)[lines addObject:line];
         }
     }}
     return [lines componentsJoinedByString:@"\n"];
@@ -920,20 +915,21 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak typeof(self) weak = self;
     [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, __unused NSError *error){
         UIImage *photo = [(id)object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
+        UIImage *ocrFrame = SSStaticOCRFrame(photo);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            NSString *text = photo && !photo.images.count ? SSReadFullImage(photo,task) : nil;
+            NSString *text = photo ? SSReadFullImage(photo,task) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 SS17Panel *panel = weak;
                 if (!panel || panel->_fullTask != task || task.cancelled) return;
                 panel->_fullTask = nil;
                 if (![panel canUseOCR] || panel->_sheetView) { title.text = @"已取消识别"; return; }
-                if (!photo || photo.images.count || photo.size.width <= 0 || photo.size.height <= 0) {
-                    title.text = @"无法读取静态图片"; return;
+                if (!photo || !ocrFrame || photo.size.width <= 0 || photo.size.height <= 0) {
+                    title.text = @"无法读取图片或动画帧"; return;
                 }
                 NSMutableArray *images = panel->_pictures.mutableCopy ?: [NSMutableArray array];
                 NSMutableArray *texts = panel->_captions.mutableCopy ?: [NSMutableArray array];
                 if (panel->_hasFullImage) { [images removeObjectAtIndex:0]; [texts removeObjectAtIndex:0]; }
-                [images insertObject:photo atIndex:0]; [texts insertObject:text ?: @"" atIndex:0];
+                [images insertObject:ocrFrame atIndex:0]; [texts insertObject:text ?: @"" atIndex:0];
                 panel->_hasFullImage = YES;
                 [panel offerPictures:images texts:texts];
                 if (!text) [panel showNotice:@"识字失败，图片仍可保存或分享" success:NO];
