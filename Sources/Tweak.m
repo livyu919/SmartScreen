@@ -1005,6 +1005,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
+    BOOL singlePreview=target==w && CGRectIsNull(crop) && !videoFrame && regions.count==1 && SSImageViewer(w) && !tencentHost;
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = SSMakeTextOCRRequest();
@@ -1052,8 +1053,13 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             CGRect px = CGRectIntegral(CGRectApplyAffineTransform(r,CGAffineTransformMakeScale(image.scale,image.scale)));
             px = CGRectIntersection(extent,px);
             if (!SSValidPixelCrop(px.origin.x,px.origin.y,px.size.width,px.size.height,extent.size.width,extent.size.height)) continue;
-            // The panel already includes the complete rendered page.
-            if (CGRectEqualToRect(px,extent)) continue;
+            BOOL fullFramePhoto = CGRectEqualToRect(px,extent) && singlePreview;
+            if (CGRectEqualToRect(px,extent) && !fullFramePhoto) continue;
+            if (fullFramePhoto) {
+                [pictures addObject:image];
+                [captions addObject:@""];
+                continue;
+            }
             CGImageRef crop = CGImageCreateWithImageInRect(image.CGImage,px);
             if (!crop) continue;
             [pictures addObject:[UIImage imageWithCGImage:crop scale:image.scale orientation:UIImageOrientationUp]];
@@ -1080,8 +1086,9 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
                 [edge hint:@"窗口状态已改变，请重新识屏"];
                 return;
             }
-            if(!success){edge.imageScanActive=NO;[edge refreshButton];[edge hint:visionError.localizedDescription ?: @"图片识别失败，请打开原图或框选识别"];return;}
-            if(!text.length && !codes.count && !pictures.count){edge.imageScanActive=NO;[edge refreshButton];[edge hint:@"没有识别到图片文字，请打开原图或框选区域"];return;}
+            BOOL previewOnly = singlePreview && (!success || (!text.length && !codes.count));
+            if (!success && !previewOnly) {edge.imageScanActive=NO;[edge refreshButton];[edge hint:visionError.localizedDescription ?: @"图片识别失败，请打开原图或框选识别"];return;}
+            if(!text.length && !codes.count && !pictures.count && !previewOnly){edge.imageScanActive=NO;[edge refreshButton];[edge hint:@"没有识别到图片文字，请打开原图或框选区域"];return;}
             SS17Panel *panel = [[SS17Panel alloc] initWithFrame:window.bounds];
             edge.ball.hidden = YES;
             edge.panel = panel;
@@ -1089,7 +1096,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             edge.imageScanActive = NO;
             panel.douyinPlayback = douyin && videoFrame && target == window;
             // Only full-window scans have a matching, exportable background.
-            if (target == window || rows.count || codes.count) {
+            if (target == window || rows.count || codes.count || singlePreview) {
                 CGRect region = target == window && CGRectIsNull(crop) ? CGRectNull : [panel convertRect:scanFrame fromView:window];
                 [panel presentScan:image region:region text:success ? text : nil codes:codes lines:rows
                           pictures:pictures captions:captions];
