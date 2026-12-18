@@ -79,6 +79,7 @@
         "UIKit",
         "WebKit",
         "Vision",
+        "CoreImage",
         "Security",
         "AVFoundation",
         "Network",
@@ -221,7 +222,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.6.3",
+    "version": "1.6.4",
     "maintainerScripts": {
       "postinst": "Service/postinst",
       "prerm": "Service/prerm"

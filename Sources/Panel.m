@@ -905,7 +905,9 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     if (!_source || _sheetView || _copyBar || _photoLayer || _exportingPhoto || ![self canUseOCR]) return;
     NSItemProvider *provider = nil;
     for (NSItemProvider *item in providers) {
-        if ([item canLoadObjectOfClass:UIImage.class]) { provider = item; break; }
+        if (![item canLoadObjectOfClass:UIImage.class]) continue;
+        provider = item;
+        break;
     }
     if (!provider) { [self showNotice:@"没有可用的图片" success:NO]; return; }
     [_fullTask cancel];
@@ -917,7 +919,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         UIImage *photo = [(id)object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
         UIImage *ocrFrame = SSStaticOCRFrame(photo);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            NSString *text = photo ? SSReadFullImage(photo,task) : nil;
+            NSString *text = photo ? SSReadFullImage(ocrFrame ?: photo,task) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 SS17Panel *panel = weak;
                 if (!panel || panel->_fullTask != task || task.cancelled) return;
@@ -953,8 +955,9 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     else [self detectQRInImage:image];
 }
 - (void)detectQRInImage:(UIImage *)image {
+    UIImage *frame=SSStaticOCRFrame(image);
+    if(!frame.CGImage){[self showNotice:@"请先粘贴或打开可解码的图片" success:NO];return;}
     if (![self canUseOCR]) return;
-    if (!image.CGImage) { [self showNotice:@"请先粘贴或打开图片" success:NO]; return; }
     [_qrTask cancel];
     VNDetectBarcodesRequest *task = [VNDetectBarcodesRequest new];
     task.symbologies = @[VNBarcodeSymbologyQR]; _qrTask = task;
@@ -962,7 +965,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     UIControl *layer = _photoLayer;
     BOOL inOverview = _surface.hidden;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
-        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage options:@{}];
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame.CGImage options:@{}];
         BOOL ok = [handler performRequests:@[task] error:NULL];
         NSMutableOrderedSet *found = [NSMutableOrderedSet orderedSet];
         for (VNBarcodeObservation *ob in task.results) if (ob.payloadStringValue.length) [found addObject:ob.payloadStringValue];

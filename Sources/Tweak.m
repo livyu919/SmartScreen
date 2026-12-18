@@ -64,7 +64,7 @@ static BOOL SSImageViewer(UIWindow *w) {
                 remaining--;
                 if (![v isKindOfClass:UIImageView.class] || v.hidden || v.alpha < .95) continue;
                 UIImageView *iv = (UIImageView *)v;
-                if (!iv.image || iv.isAnimating || iv.image.images.count || iv.image.isSymbolImage) continue;
+                if (!iv.image || iv.image.isSymbolImage) continue;
                 if (hit != host && ![hit isDescendantOfView:iv]) continue;
                 CGRect shown = CGRectIntersection(w.bounds,[v convertRect:v.bounds toView:w]);
                 if (!CGRectIsEmpty(shown) && shown.size.width >= scene.size.width*.86 &&
@@ -329,8 +329,16 @@ static void SSPictureRects(UIView *view, UIView *target, CGRect clip, NSMutableA
     CGSize s = CGSizeZero;
     BOOL fit = view.contentMode == UIViewContentModeScaleAspectFit;
     UIImageView *native = [view isKindOfClass:UIImageView.class] ? (UIImageView *)view : nil;
-    UIImage *photo = native.image;
-    if (native.isAnimating || photo.isSymbolImage || photo.images.count) return;
+    UIImage *photo=native.image;
+    if (photo.isSymbolImage) return;
+    if (photo && (native.isAnimating || photo.images.count)) {
+        photo=SSStaticOCRFrame(photo);
+        if(!photo)return;
+    }
+    if (!photo && native && native.image.CIImage) {
+        photo=SSStaticOCRFrame(native.image);
+        if(!photo)return;
+    }
     if (photo) {
         s = photo.size;
     } else {
@@ -946,7 +954,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     CGRect bounds = target.bounds;
     CGRect visible = CGRectIsNull(crop) ? CGRectIntersection(bounds,[target convertRect:w.bounds fromView:w]) : crop;
     CGSize size = visible.size;
-    if (CGRectIsNull(visible) || MIN(size.width,size.height) < 80) return;
+    if (CGRectIsNull(visible) || CGRectIsEmpty(visible)) return;
     CGRect scanFrame = [target convertRect:visible toView:w];
     UIGraphicsImageRendererFormat *fmt = UIGraphicsImageRendererFormat.defaultFormat;
     fmt.scale = MIN(w.windowScene.screen.scale, 2600/MAX(size.width,size.height));
