@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 1,
+  "projectID": "ec924c50-9371-4b0f-bcdc-c7cc7407bdb7",
+  "kind": "tweak",
+  "template": {
+    "extensionID": "wiki.qaq.apelin.dev.tweak",
+    "templateID": "objc-hook",
+    "version": "0.1.1",
+    "digest": "sha256:f7aa0129fcb88ba57ea493d55f34828fd0bc1a435e5a0e3145dedf16118d4dc6"
+  },
+  "environment": {
+    "toolchain": {
+      "id": "5e959eb7b8190449f555e1da",
+      "digest": "sha256:302a05129b039a9bdf9c91c4e752febd2e27472bcb0e2d585afb2d787f0410ae"
+    },
+    "sdk": {
+      "id": "iphoneos27.0-d19c6254",
+      "digest": "sha256:d19c6254debe3cce50810b8e4cb8e87c8053507423fc73f1501ab73476cf775e"
+    }
+  },
+  "language": "objc",
+  "deploymentTarget": "17.0",
+  "architectures": {
+    "rootless": [
+      "arm64",
+      "arm64e"
+    ],
+    "roothide": [
+      "arm64e"
+    ]
+  },
+  "configurations": {
+    "Debug": {
+      "optimization": "0",
+      "debugInfo": true,
+      "defines": {
+        "DEBUG": "1"
+      }
+    },
+    "Release": {
+      "optimization": "2",
+      "debugInfo": true,
+      "defines": {}
+    }
+  },
+  "products": [
+    {
+      "id": "service",
+      "name": "smartscreentranslated",
+      "type": "executable",
+      "objcARC": true,
+      "frameworks": [
+        "Foundation",
+        "Security",
+        "Network"
+      ],
+      "sources": [
+        "Service/*.m"
+      ],
+      "headerSearchPaths": [
+        "Shared"
+      ],
+      "entitlements": "SmartScreen.entitlements"
+    },
+    {
+      "id": "tweak",
+      "type": "dylib",
+      "name": "SmartScreen",
+      "sources": [
+        "Sources/*.m"
+      ],
+      "headerSearchPaths": [
+        "Sources"
+      ],
+      "objcARC": true,
+      "entitlements": "SmartScreen.entitlements",
+      "frameworks": [
+        "Foundation",
+        "UIKit",
+        "WebKit",
+        "Vision",
+        "Security",
+        "AVFoundation",
+        "Network",
+        "Photos",
+        "QuartzCore",
+        "CoreGraphics",
+        "NaturalLanguage"
+      ],
+      "libraries": [
+        "substrate"
+      ],
+      "extensionSupport": [
+        {
+          "extension": "wiki.qaq.apelin.dev.tweak",
+          "component": "substrate"
+        }
+      ]
+    },
+    {
+      "id": "prefs",
+      "name": "SmartScreenPrefs",
+      "type": "bundle",
+      "objcARC": true,
+      "sources": [
+        "Prefs/*.m"
+      ],
+      "infoPlist": "Prefs/Info.plist",
+      "resources": [
+        "Prefs/Root.plist",
+        "Prefs/icon.png",
+        "Prefs/icon@2x.png",
+        "Prefs/icon@3x.png"
+      ],
+      "frameworks": [
+        "Foundation",
+        "UIKit",
+        "Preferences",
+        "Security",
+        "Network",
+        "PhotosUI",
+        "CoreGraphics",
+        "QuartzCore",
+        "ImageIO",
+        "NaturalLanguage"
+      ],
+      "extensionSupport": [
+        {
+          "extension": "wiki.qaq.apelin.dev.preferences",
+          "component": "preferences"
+        }
+      ]
+    }
+  ],
+  "build": {
+    "steps": [
+      {
+        "type": "compile",
+        "product": "service"
+      },
+      {
+        "type": "link",
+        "product": "service"
+      },
+      {
+        "type": "lipo",
+        "product": "service"
+      },
+      {
+        "type": "dsym",
+        "product": "service"
+      },
+      {
+        "type": "strip",
+        "product": "service",
+        "style": "non-global"
+      },
+      {
+        "type": "sign",
+        "product": "service",
+        "identity": "adhoc"
+      },
+      {
+        "type": "compile",
+        "product": "tweak"
+      },
+      {
+        "type": "link",
+        "product": "tweak"
+      },
+      {
+        "type": "lipo",
+        "product": "tweak"
+      },
+      {
+        "type": "dsym",
+        "product": "tweak"
+      },
+      {
+        "type": "strip",
+        "product": "tweak",
+        "style": "non-global"
+      },
+      {
+        "type": "sign",
+        "product": "tweak",
+        "identity": "adhoc"
+      },
+      {
+        "type": "compile",
+        "product": "prefs"
+      },
+      {
+        "type": "link",
+        "product": "prefs"
+      },
+      {
+        "type": "bundle-resources",
+        "product": "prefs"
+      },
+      {
+        "type": "lipo",
+        "product": "prefs"
+      },
+      {
+        "type": "dsym",
+        "product": "prefs"
+      },
+      {
+        "type": "strip",
+        "product": "prefs",
+        "style": "non-global"
+      },
+      {
+        "type": "sign",
+        "product": "prefs",
+        "identity": "adhoc"
+      }
+    ]
+  },
+  "package": {
+    "id": "com.user.smartscreen",
+    "name": "智慧识屏",
+    "version": "1.7.3",
+    "maintainerScripts": {
+      "postinst": "Service/postinst",
+      "prerm": "Service/prerm"
+    },
+    "description": "本机识屏、选词复制和按需在线翻译。",
+    "icon": "https://raw.githubusercontent.com/livyu919/SmartScreen/main/apelin-icon.png",
+    "author": "Liv",
+    "section": "Tweaks",
+    "depends": [
+      "mobilesubstrate",
+      "preferenceloader"
+    ],
+    "layout": [
+      {
+        "path": "/usr/libexec/smartscreentranslated",
+        "product": "service"
+      },
+      {
+        "path": "/Library/LaunchDaemons/com.user.smartscreen.translate.plist",
+        "file": "Service/Daemon.plist",
+        "substitutePrefix": true,
+        "mode": "0644"
+      },
+      {
+        "path": "/Library/PreferenceBundles/SmartScreenPrefs.bundle",
+        "product": "prefs"
+      },
+      {
+        "path": "/Library/PreferenceLoader/Preferences/SmartScreenPrefs.plist",
+        "file": "Prefs/Entry.plist",
+        "mode": "0644"
+      },
+      {
+        "path": "/Library/MobileSubstrate/DynamicLibraries/SmartScreen.dylib",
+        "product": "tweak"
+      }
+    ],
+    "tweakFilter": {
+      "dylib": "tweak",
+      "classes": [
+        "UIApplication"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>title</key><string>智慧识屏</string><key>items</key><array>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>全局设置</string></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>启用智慧识屏</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>enabled</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>悬浮球触发</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>floating</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>footerText</key><string>开启后，在 Actra → 实体按钮 → 动作 → 插件功能 中选择“智慧识屏”。可单独关闭悬浮球。更改后请重新打开目标应用。</string></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Actra 联动</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>actra</string><key>default</key><false/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>识屏操作</string></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>触感反馈</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>haptic</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>拖动选词震动</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>dragHaptic</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>拖选松手自动复制</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>copyAfterDrag</string><key>default</key><false/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>翻译</string><key>footerText</key><string>Apple Vision 在本机识别文字。选词后点「翻译」使用默认引擎。Apple 翻译由系统管理联网，第三方翻译发送前会询问，可能产生费用。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>默认翻译引擎</string><key>action</key><string>chooseEngine:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>全屏翻译设置</string><key>action</key><string>chooseFullTranslation:</string></dict>
+<dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>显示翻译按钮</string><key>get</key><string>readPreferenceValue:</string><key>set</key><string>setPreferenceValue:specifier:</string><key>key</key><string>translationButtons</string><key>default</key><true/></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>AI 助手</string><key>footerText</key><string>在这里配置 AI 接口、密钥和模型。识屏时，轻点分词或单张大图底栏的「AI」选择功能。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>AI 设置</string><key>action</key><string>chooseAI:</string></dict>
+<dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>悬浮球外观</string><key>footerText</key><string>自定义图片只保存圆形缩略图，供启用识屏的应用显示。</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>悬浮球样式</string><key>action</key><string>chooseBallStyle:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>从相册选择图片</string><key>action</key><string>chooseBallImage:</string></dict>
+<dict><key>cell</key><string>PSButtonCell</string><key>label</key><string>恢复默认悬浮球</string><key>action</key><string>resetBallImage:</string></dict>
+</array></dict></plist>

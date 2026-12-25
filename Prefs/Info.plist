@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.user.smartscreen.prefs</string>
+<key>CFBundleName</key><string>SmartScreenPrefs</string>
+<key>CFBundleExecutable</key><string>SmartScreenPrefs</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>NSPrincipalClass</key><string>SS17RootController</string>
+</dict></plist>
