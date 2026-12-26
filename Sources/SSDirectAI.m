@@ -35,7 +35,20 @@ NSDictionary *SSDirectAIInfo(NSString **issue) {
         NSString *key=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
         if ([key isKindOfClass:NSString.class] && key.length && SSDAURL(base) && [model isKindOfClass:NSString.class] && model.length) return @{@"base":base,@"model":model,@"key":key};
     }
-    if(issue) *issue=@"共享 AI 配置不完整，请在插件设置填写 Base URL、模型和 API Key。";
+    if(issue) {
+        BOOL baseSeen=NO,modelSeen=NO,keySeen=NO;
+        for(NSString *domain in @[@"com.user.smartscreen.prefs",@"com.user.smartscreen"]) {
+            CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+            id b=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)domain));
+            id m=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),(__bridge CFStringRef)domain));
+            id k=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
+            baseSeen |= [b isKindOfClass:NSString.class] && [b length]>0;
+            modelSeen |= [m isKindOfClass:NSString.class] && [m length]>0;
+            keySeen |= [k isKindOfClass:NSString.class] && [k length]>0;
+        }
+        if(!baseSeen && !modelSeen && !keySeen) *issue=@"当前宿主未读到插件偏好，请确认安装包启用了 com.user.smartscreen.prefs 与 com.user.smartscreen 两个配置域。";
+        else *issue=[NSString stringWithFormat:@"共享 AI 配置字段状态：Base URL %@，模型 %@，API Key %@。请在插件设置保存完整配置。",baseSeen?@"已读到":@"未读到",modelSeen?@"已读到":@"未读到",keySeen?@"已读到":@"未读到"];
+    }
     return nil;
 }
 static NSDictionary *SSDAConfigForEntry(NSDictionary *entry) {
@@ -106,7 +119,12 @@ void SSDirectAIConfigure(UIViewController *host,void (^ready)(NSDictionary *)) {
     menu.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(host.view.bounds),CGRectGetMidY(host.view.bounds),1,1);
     [host presentViewController:menu animated:YES completion:nil];
 }
-void SSDirectAITest(UIViewController *host) { SSDATestSavedModel(host); }
+void SSDirectAITest(UIViewController *host) {
+    if(!host.viewIfLoaded.window || host.presentedViewController)return;
+    NSString *issue=nil; NSDictionary *config=SSDirectAIInfo(&issue);
+    if(!config){SSDAAlert(host,issue ?: @"请先在插件设置保存 AI 配置。");return;}
+    SSDATestSavedModel(host);
+}
 
 static NSString *SSDAProvider(NSString *base) {
     for (NSArray *row in SSProviders()) if ([row[1] isEqual:base]) return row[0];
@@ -127,39 +145,66 @@ static void SSDAChooseModels(UIViewController *host, NSDictionary *config, NSArr
 }
 
 static void SSDAGetModels(UIViewController *host, NSDictionary *config) {
-    if (![config[@"key"] length]) { SSDAAlert(host,@"找不到该历史记录对应的钥匙串凭据。"); return; }
+    if (![config[@"key"] length]) { SSDAAlert(host,@"插件共享配置缺少 API Key，请返回插件设置重新保存。"); return; }
+    if (host.presentedViewController) {
+        UIViewController *presented=host.presentedViewController;
+        [presented dismissViewControllerAnimated:NO completion:^{ SSDAGetModels(host,config); }];
+        return;
+    }
     UIAlertController *status=[UIAlertController alertControllerWithTitle:@"正在获取模型…" message:config[@"base"] preferredStyle:UIAlertControllerStyleAlert];
-    [host presentViewController:status animated:YES completion:nil];
-    SSDirectAIRequest(config,@"获取模型",@"",nil,@[],nil,^(id result,NSString *problem){
-        [status dismissViewControllerAnimated:YES completion:^{
-            if (problem || ![result isKindOfClass:NSArray.class]) { SSDAAlert(host,problem ?: @"获取模型失败。"); return; }
-            SSDAChooseModels(host,config,result);
-        }];
+    __block BOOL finished=NO; __block NSURLSessionDataTask *request=nil;
+    __weak typeof(host) weakHost=host;
+    void (^finish)(id,NSString *)=^(id result,NSString *problem){
+        if(finished)return; finished=YES;
+        dispatch_async(dispatch_get_main_queue(),^{
+            UIViewController *owner=weakHost; if(!owner)return;
+            void (^showResult)(void)=^{
+                if(problem || ![result isKindOfClass:NSArray.class]) { SSDAAlert(owner,problem ?: @"模型响应格式无效，请检查接口或手动填写模型 ID。"); return; }
+                SSDAChooseModels(owner,config,result);
+            };
+            if(owner.presentedViewController==status) [status dismissViewControllerAnimated:NO completion:showResult];
+            else if(!owner.presentedViewController) showResult();
+        });
+    };
+    [status addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){if(!finished){[request cancel];finish(nil,@"已取消获取模型。");}}]];
+    [host presentViewController:status animated:YES completion:^{
+        if(finished)return;
+        request=SSDirectAIRequest(config,@"获取模型",@"",nil,@[],nil,^(id result,NSString *problem){finish(result,problem);});
+        if(!request)finish(nil,@"无法创建模型请求，请检查地址、Key 和模型服务商。");
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(!finished){[request cancel];finish(nil,@"获取模型超过 50 秒。请检查网络/API 地址/Key，或手动填写模型 ID。");}
     });
 }
 
+static NSArray *SSDAPluginConfigs(void) {
+    CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen.prefs"));
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("com.user.smartscreen.prefs")));
+    if (![value isKindOfClass:NSArray.class]) {
+        CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen"));
+        value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("com.user.smartscreen")));
+    }
+    return [value isKindOfClass:NSArray.class]?value:@[];
+}
 void SSDirectAISavedKeys(UIViewController *host) {
     if (!host.viewIfLoaded.window || host.presentedViewController) return;
-    NSMutableArray *history=[[NSUserDefaults standardUserDefaults] arrayForKey:@"SSDirectAIKeyHistory"].mutableCopy ?: [NSMutableArray array];
-    NSDateFormatter *formatter=[NSDateFormatter new]; formatter.dateStyle=NSDateFormatterShortStyle; formatter.timeStyle=NSDateFormatterShortStyle;
-    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"已保存 API 密钥" message:history.count ? @"选择记录以获取模型列表。" : @"请先在历史保存中保存当前配置。" preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSDictionary *entry in [history reverseObjectEnumerator]) {
-        NSString *base=entry[@"base"] ?: @""; NSString *model=entry[@"model"] ?: @"未填写模型";
-        NSDate *date=[NSDate dateWithTimeIntervalSince1970:[entry[@"time"] doubleValue]];
-        NSString *title=[NSString stringWithFormat:@"%@ · %@ · %@",entry[@"provider"] ?: @"未知服务",model,[formatter stringFromDate:date]];
-        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            [host dismissViewControllerAnimated:YES completion:^{
-        NSDictionary *config=SSDAConfigForEntry(entry);
-                if (![config[@"base"] isEqual:base] || ![config[@"model"] isEqual:model]) {
-                    SSDAAlert(host,@"获取失败。请解锁设备，或在历史保存中重新保存该配置。"); return;
-                }
-                SSDAGetModels(host,config);
-            }];
+    NSArray *records=SSDAPluginConfigs();
+    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"插件设置 · 已保存 API / 模型" message:records.count?@"选择后切换共享配置并获取该 API 的模型列表。":@"请先在插件设置保存 Base URL、API Key 和模型。" preferredStyle:UIAlertControllerStyleActionSheet];
+    for(id item in records.reverseObjectEnumerator) {
+        if (![item isKindOfClass:NSDictionary.class] || !SSDAURL(item[@"base"]) || !SSWireSafe(item[@"key"],4096)) continue;
+        NSString *base=item[@"base"],*model=[item[@"model"] isKindOfClass:NSString.class]?item[@"model"]:@"";
+        NSString *label=[NSString stringWithFormat:@"%@ · %@",SSDAProvider(base),model.length?model:@"未选择模型"];
+        [menu addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            CFPreferencesSetAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)base,CFSTR("com.user.smartscreen.prefs"));
+            CFPreferencesSetAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)item[@"key"],CFSTR("com.user.smartscreen.prefs"));
+            CFPreferencesSetAppValue(CFSTR("AIModel"),(__bridge CFStringRef)model,CFSTR("com.user.smartscreen.prefs"));
+            CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen.prefs"));
+            NSDictionary *config=@{@"base":base,@"key":item[@"key"],@"model":model};
+            SSDAGetModels(host,config);
         }]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    menu.popoverPresentationController.sourceView=host.view;
-    menu.popoverPresentationController.sourceRect=host.view.bounds;
+    menu.popoverPresentationController.sourceView=host.view;menu.popoverPresentationController.sourceRect=host.view.bounds;
     [host presentViewController:menu animated:YES completion:nil];
 }
 
@@ -286,13 +331,19 @@ NSURLSessionDataTask *SSDirectAIRequest(NSDictionary *info,NSString *action,NSSt
     BOOL list=[action isEqual:@"获取模型"];
     NSURLRequest *r=list ? SSWireRequest(info[@"base"],info[@"key"],info[@"model"],YES,nil,nil,nil,@[],&issue) : (prompt ? SSWireRequest(info[@"base"],info[@"key"],model,NO,prompt,text,jpeg,history,&issue) : nil);
     if(!r){dispatch_async(dispatch_get_main_queue(),^{done(nil,issue ?: @"AI 任务无效");});return nil;}
-    NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.URLCache=nil;cfg.HTTPCookieStorage=nil;cfg.URLCredentialStorage=nil;cfg.HTTPShouldSetCookies=NO;cfg.timeoutIntervalForResource=90;
+    NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    cfg.URLCache=nil; cfg.HTTPCookieStorage=nil; cfg.URLCredentialStorage=nil; cfg.HTTPShouldSetCookies=NO;
+    cfg.requestCachePolicy=NSURLRequestReloadIgnoringLocalAndRemoteCacheData;
+    cfg.timeoutIntervalForRequest=15; cfg.timeoutIntervalForResource=45;
     NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg delegate:[SSNoAIRedirect new] delegateQueue:nil];
     NSURLSessionDataTask *task=[session dataTaskWithRequest:r completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)response statusCode] : 0;
         id result=nil; NSString *problem=nil;
         if(error) problem=@"AI 网络请求失败、取消或超时";
-        else if(status<200 || status>=300) problem=[NSString stringWithFormat:@"AI 接口 HTTP %ld",(long)status];
+        else if(status<200 || status>=300) {
+            NSString *mime=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response MIMEType]:nil;
+            problem=list ? [NSString stringWithFormat:@"获取模型失败：%@ 返回 HTTP %ld（%@）。若此服务不支持 /models，请在插件设置手动填写模型 ID。",response.URL.host ?: @"API",(long)status,mime ?: @"无响应类型"] : [NSString stringWithFormat:@"AI 接口 HTTP %ld",(long)status];
+        }
         else result=SSWireResult(data,info[@"base"],list,&problem);
         [session finishTasksAndInvalidate];
         dispatch_async(dispatch_get_main_queue(),^{done(result,problem);});
