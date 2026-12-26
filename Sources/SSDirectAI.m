@@ -28,26 +28,19 @@ static BOOL SSDARecordConfig(NSDictionary *config);
 
 NSDictionary *SSDirectAIInfo(NSString **issue) {
     if (!UIApplication.sharedApplication.protectedDataAvailable) { if(issue)*issue=@"请解锁设备后重新读取共享 AI 配置。"; return nil; }
-    for (NSString *domain in @[@"com.user.smartscreen.prefs",@"com.user.smartscreen"]) {
-        CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
-        NSString *base=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)domain));
-        NSString *model=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),(__bridge CFStringRef)domain));
-        NSString *key=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
-        if ([key isKindOfClass:NSString.class] && key.length && SSDAURL(base) && [model isKindOfClass:NSString.class] && model.length) return @{@"base":base,@"model":model,@"key":key};
-    }
+    NSString *domain=@"group.com.user.smartscreen.ai";
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+    id baseValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)domain));
+    id modelValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),(__bridge CFStringRef)domain));
+    id keyValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
+    NSString *base=[baseValue isKindOfClass:NSString.class]?baseValue:nil;
+    NSString *model=[modelValue isKindOfClass:NSString.class]?modelValue:nil;
+    NSString *key=[keyValue isKindOfClass:NSString.class]?keyValue:nil;
+    if (SSDAURL(base) && model.length && key.length) return @{@"base":base,@"model":model,@"key":key};
     if(issue) {
-        BOOL baseSeen=NO,modelSeen=NO,keySeen=NO;
-        for(NSString *domain in @[@"com.user.smartscreen.prefs",@"com.user.smartscreen"]) {
-            CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
-            id b=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)domain));
-            id m=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),(__bridge CFStringRef)domain));
-            id k=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
-            baseSeen |= [b isKindOfClass:NSString.class] && [b length]>0;
-            modelSeen |= [m isKindOfClass:NSString.class] && [m length]>0;
-            keySeen |= [k isKindOfClass:NSString.class] && [k length]>0;
-        }
-        if(!baseSeen && !modelSeen && !keySeen) *issue=@"当前宿主未读到插件偏好，请确认安装包启用了 com.user.smartscreen.prefs 与 com.user.smartscreen 两个配置域。";
-        else *issue=[NSString stringWithFormat:@"共享 AI 配置字段状态：Base URL %@，模型 %@，API Key %@。请在插件设置保存完整配置。",baseSeen?@"已读到":@"未读到",modelSeen?@"已读到":@"未读到",keySeen?@"已读到":@"未读到"];
+        BOOL baseSeen=SSDAURL(base), modelSeen=model.length>0, keySeen=key.length>0;
+        if(!baseValue && !modelValue && !keyValue) *issue=@"当前宿主未读到 group.com.user.smartscreen.ai。请确认已安装带同一 App Group entitlement 的插件设置与 tweak。";
+        else *issue=[NSString stringWithFormat:@"插件共享配置字段：Base URL %@，模型 %@，API Key %@。三项都保存后再试。",baseSeen?@"有效":@"缺失或无效",modelSeen?@"已保存":@"缺失",keySeen?@"已保存":@"缺失"];
     }
     return nil;
 }
@@ -178,11 +171,11 @@ static void SSDAGetModels(UIViewController *host, NSDictionary *config) {
 }
 
 static NSArray *SSDAPluginConfigs(void) {
-    CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen.prefs"));
-    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("com.user.smartscreen.prefs")));
+    CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("group.com.user.smartscreen.ai")));
     if (![value isKindOfClass:NSArray.class]) {
-        CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen"));
-        value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("com.user.smartscreen")));
+        CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
+        value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("group.com.user.smartscreen.ai")));
     }
     return [value isKindOfClass:NSArray.class]?value:@[];
 }
@@ -195,10 +188,10 @@ void SSDirectAISavedKeys(UIViewController *host) {
         NSString *base=item[@"base"],*model=[item[@"model"] isKindOfClass:NSString.class]?item[@"model"]:@"";
         NSString *label=[NSString stringWithFormat:@"%@ · %@",SSDAProvider(base),model.length?model:@"未选择模型"];
         [menu addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            CFPreferencesSetAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)base,CFSTR("com.user.smartscreen.prefs"));
-            CFPreferencesSetAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)item[@"key"],CFSTR("com.user.smartscreen.prefs"));
-            CFPreferencesSetAppValue(CFSTR("AIModel"),(__bridge CFStringRef)model,CFSTR("com.user.smartscreen.prefs"));
-            CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen.prefs"));
+            CFPreferencesSetAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)base,CFSTR("group.com.user.smartscreen.ai"));
+            CFPreferencesSetAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)item[@"key"],CFSTR("group.com.user.smartscreen.ai"));
+            CFPreferencesSetAppValue(CFSTR("AIModel"),(__bridge CFStringRef)model,CFSTR("group.com.user.smartscreen.ai"));
+            CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
             NSDictionary *config=@{@"base":base,@"key":item[@"key"],@"model":model};
             SSDAGetModels(host,config);
         }]];
