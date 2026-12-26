@@ -1,4 +1,5 @@
 #import "SSDirectAI.h"
+#import "../Shared/SSAIGroup.h"
 #import "../Shared/SSAIWire.h"
 @interface SSNoAIRedirect : NSObject <NSURLSessionTaskDelegate>
 @end
@@ -28,18 +29,15 @@ static BOOL SSDARecordConfig(NSDictionary *config);
 
 NSDictionary *SSDirectAIInfo(NSString **issue) {
     if (!UIApplication.sharedApplication.protectedDataAvailable) { if(issue)*issue=@"请解锁设备后重新读取共享 AI 配置。"; return nil; }
-    NSString *domain=@"group.com.user.smartscreen.ai";
-    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
-    id baseValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)domain));
-    id modelValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),(__bridge CFStringRef)domain));
-    id keyValue=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)domain));
+    NSDictionary *shared=SSAIGroupRead();
+    id baseValue=shared[@"AIBaseURL"], modelValue=shared[@"AIModel"], keyValue=shared[@"AIAPIKey"];
     NSString *base=[baseValue isKindOfClass:NSString.class]?baseValue:nil;
     NSString *model=[modelValue isKindOfClass:NSString.class]?modelValue:nil;
     NSString *key=[keyValue isKindOfClass:NSString.class]?keyValue:nil;
     if (SSDAURL(base) && model.length && key.length) return @{@"base":base,@"model":model,@"key":key};
     if(issue) {
         BOOL baseSeen=SSDAURL(base), modelSeen=model.length>0, keySeen=key.length>0;
-        if(!baseValue && !modelValue && !keyValue) *issue=@"当前宿主未读到 group.com.user.smartscreen.ai。请确认已安装带同一 App Group entitlement 的插件设置与 tweak。";
+        if(!baseValue && !modelValue && !keyValue) *issue=SSAIGroupIssue();
         else *issue=[NSString stringWithFormat:@"插件共享配置字段：Base URL %@，模型 %@，API Key %@。三项都保存后再试。",baseSeen?@"有效":@"缺失或无效",modelSeen?@"已保存":@"缺失",keySeen?@"已保存":@"缺失"];
     }
     return nil;
@@ -128,9 +126,11 @@ static void SSDAChooseModels(UIViewController *host, NSDictionary *config, NSArr
     if (!models.count) { SSDAAlert(host,@"未获取到可用模型。"); return; }
     UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"选择模型" message:[NSString stringWithFormat:@"%@\n获取到 %lu 个模型",config[@"base"],(unsigned long)models.count] preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSString *model in models) [menu addAction:[UIAlertAction actionWithTitle:model style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-        NSMutableDictionary *updated=[config mutableCopy]; updated[@"model"]=model;
-        BOOL saved=SSDAStoreConfig(updated,SSDAQuery());
-        [host dismissViewControllerAnimated:YES completion:^{ SSDAAlert(host,saved ? [NSString stringWithFormat:@"已同步模型：%@",model] : @"同步失败，请解锁后重试。"); }];
+        NSDictionary *active=SSAIGroupRead();
+        BOOL saved=[active[@"AIBaseURL"] isEqual:config[@"base"]] &&
+                   [active[@"AIAPIKey"] isEqual:config[@"key"]] &&
+                   SSAIGroupWrite(@{@"AIModel":model});
+        [host dismissViewControllerAnimated:YES completion:^{ SSDAAlert(host,saved ? [NSString stringWithFormat:@"已同步模型：%@",model] : @"共享配置已变化或写入失败，请重新选择配置。"); }];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     menu.popoverPresentationController.sourceView=host.view; menu.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(host.view.bounds),CGRectGetMidY(host.view.bounds),1,1);
@@ -171,12 +171,7 @@ static void SSDAGetModels(UIViewController *host, NSDictionary *config) {
 }
 
 static NSArray *SSDAPluginConfigs(void) {
-    CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
-    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("group.com.user.smartscreen.ai")));
-    if (![value isKindOfClass:NSArray.class]) {
-        CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
-        value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIConfigs"),CFSTR("group.com.user.smartscreen.ai")));
-    }
+    id value=SSAIGroupRead()[@"AIConfigs"];
     return [value isKindOfClass:NSArray.class]?value:@[];
 }
 void SSDirectAISavedKeys(UIViewController *host) {
@@ -188,10 +183,9 @@ void SSDirectAISavedKeys(UIViewController *host) {
         NSString *base=item[@"base"],*model=[item[@"model"] isKindOfClass:NSString.class]?item[@"model"]:@"";
         NSString *label=[NSString stringWithFormat:@"%@ · %@",SSDAProvider(base),model.length?model:@"未选择模型"];
         [menu addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            CFPreferencesSetAppValue(CFSTR("AIBaseURL"),(__bridge CFStringRef)base,CFSTR("group.com.user.smartscreen.ai"));
-            CFPreferencesSetAppValue(CFSTR("AIAPIKey"),(__bridge CFStringRef)item[@"key"],CFSTR("group.com.user.smartscreen.ai"));
-            CFPreferencesSetAppValue(CFSTR("AIModel"),(__bridge CFStringRef)model,CFSTR("group.com.user.smartscreen.ai"));
-            CFPreferencesAppSynchronize(CFSTR("group.com.user.smartscreen.ai"));
+            if (!SSAIGroupWrite(@{@"AIBaseURL":base,@"AIAPIKey":item[@"key"],@"AIModel":model})) {
+                SSDAAlert(host,SSAIGroupIssue()); return;
+            }
             NSDictionary *config=@{@"base":base,@"key":item[@"key"],@"model":model};
             SSDAGetModels(host,config);
         }]];
