@@ -2,36 +2,32 @@
 #import <Foundation/Foundation.h>
 #import <notify.h>
 
-static NSString *const SSAIGroupID = @"group.com.user.smartscreen.ai";
+static NSString *const SSAIGroupID = @"com.user.smartscreen.prefs";
 
 static inline NSString *SSAIGroupIssue(void) {
-    NSURL *url = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:SSAIGroupID];
-    return url ? @"共享配置为空或同步失败，请在 AI 设置中重新保存并检查。" : @"当前宿主无法访问 SmartScreen 的 App Group 容器。插件签名不能授予宿主组权限。";
-}
-
-static inline NSUserDefaults *SSAIGroupSuite(void) {
-    return [[NSUserDefaults alloc] initWithSuiteName:SSAIGroupID];
+    return @"SmartScreen 偏好读取失败。请在设置中重新保存 API 地址、模型和密钥。";
 }
 
 static inline NSDictionary *SSAIGroupRead(void) {
-    NSUserDefaults *suite = SSAIGroupSuite();
-    [suite synchronize];
-    // Only read the named domain, never registered defaults from the host.
-    return [suite persistentDomainForName:SSAIGroupID] ?: @{};
+    CFPreferencesAppSynchronize((__bridge CFStringRef)SSAIGroupID);
+    NSMutableDictionary *result=[NSMutableDictionary dictionary];
+    for(NSString *key in @[@"AIBaseURL",@"AIAPIKey",@"AIModel",@"AIConfigs"]) {
+        id value=CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)SSAIGroupID));
+        if(value)result[key]=value;
+    }
+    return result;
 }
 
 static inline BOOL SSAIGroupWrite(NSDictionary *changes) {
-    NSUserDefaults *suite = SSAIGroupSuite();
-    if (!suite) return NO;
-    for (NSString *key in changes) {
-        id value = changes[key];
-        if (value == NSNull.null) [suite removeObjectForKey:key];
-        else [suite setObject:value forKey:key];
+    for(NSString *key in changes) {
+        id value=changes[key];
+        CFPreferencesSetAppValue((__bridge CFStringRef)key,value==NSNull.null?NULL:(__bridge CFPropertyListRef)value,(__bridge CFStringRef)SSAIGroupID);
     }
-    if (![suite synchronize]) return NO;
-    NSDictionary *saved = SSAIGroupRead();
-    for (NSString *key in changes) {
-        if (![(saved[key] ?: NSNull.null) isEqual:changes[key]]) return NO;
+    if(!CFPreferencesAppSynchronize((__bridge CFStringRef)SSAIGroupID))return NO;
+    NSDictionary *saved=SSAIGroupRead();
+    for(NSString *key in changes) {
+        id value=changes[key]; id actual=saved[key];
+        if(value==NSNull.null ? actual!=nil : ![actual isEqual:value])return NO;
     }
     notify_post("com.user.smartscreen.ai.changed");
     return YES;
