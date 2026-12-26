@@ -27,20 +27,14 @@ static NSURL *SSDAURL(NSString *s) {
 static BOOL SSDARecordConfig(NSDictionary *config);
 
 NSDictionary *SSDirectAIInfo(NSString **issue) {
-    NSMutableDictionary *q=[SSDAQuery() mutableCopy];
-    if (!q || !UIApplication.sharedApplication.protectedDataAvailable) {
-        if (issue) *issue = q ? @"请解锁设备后重新打开 AI 面板。" : @"暂时无法确认当前应用，请重新打开应用。";
-        return nil;
-    }
-    q[(__bridge id)kSecReturnData]=@YES;
-    CFTypeRef value=NULL;
-    OSStatus status=SecItemCopyMatching((__bridge CFDictionaryRef)q,&value);
-    NSData *data=CFBridgingRelease(value);
-    if (status==errSecItemNotFound) return nil;
-    if (status || ![data isKindOfClass:NSData.class]) { if(issue)*issue=@"无法读取当前应用的钥匙串。"; return nil; }
-    id config=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
-    if (![config isKindOfClass:NSDictionary.class] || !SSDAURL(config[@"base"]) || ![config[@"model"] isKindOfClass:NSString.class] || ![config[@"key"] isKindOfClass:NSString.class]) { if(issue)*issue=@"当前应用的 AI 配置无效。";return nil; }
-    return config;
+    if (!UIApplication.sharedApplication.protectedDataAvailable) { if(issue)*issue=@"请解锁设备后重新读取共享 AI 配置。"; return nil; }
+    CFPreferencesAppSynchronize(CFSTR("com.user.smartscreen"));
+    NSString *base=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIBaseURL"),CFSTR("com.user.smartscreen")));
+    NSString *model=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIModel"),CFSTR("com.user.smartscreen")));
+    NSString *key=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AIAPIKey"),CFSTR("com.user.smartscreen")));
+    if ([key isKindOfClass:NSString.class] && key.length && SSDAURL(base) && [model isKindOfClass:NSString.class] && model.length) return @{@"base":base,@"model":model,@"key":key};
+    if(issue && (!base.length || !model.length || !key.length)) *issue=@"共享 AI 配置不完整，请在插件设置填写 Base URL、模型和 API Key。";
+    return nil;
 }
 static NSDictionary *SSDAConfigForEntry(NSDictionary *entry) {
     NSDictionary *query=SSDAArchiveQuery(entry[@"recordID"]);

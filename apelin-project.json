@@ -102,6 +102,7 @@
       "name": "SmartScreenPrefs",
       "type": "bundle",
       "objcARC": true,
+      "entitlements": "SmartScreen.entitlements",
       "sources": [
         "Prefs/*.m"
       ],
@@ -221,7 +222,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.7.3",
+    "version": "1.8.2",
     "maintainerScripts": {
       "postinst": "Service/postinst",
       "prerm": "Service/prerm"
