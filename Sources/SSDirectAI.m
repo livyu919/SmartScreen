@@ -1,5 +1,6 @@
 #import "SSDirectAI.h"
 #import "../Shared/SSAIWire.h"
+#import "../Shared/SSModelCache.h"
 #import <CommonCrypto/CommonDigest.h>
 @interface SSNoAIRedirect : NSObject <NSURLSessionTaskDelegate>
 @end
@@ -136,10 +137,18 @@ static NSString *SSDAProvider(NSString *base) {
     return @"自定义服务";
 }
 
-static void SSDAChooseModels(UIViewController *host, NSDictionary *config, NSArray *models, NSString *recordID, NSDictionary *active) {
-    if (!models.count) { SSDAAlert(host,@"未获取到可用模型。"); return; }
-    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"选择模型" message:[NSString stringWithFormat:@"%@\n获取到 %lu 个模型",config[@"base"],(unsigned long)models.count] preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSString *model in models) [menu addAction:[UIAlertAction actionWithTitle:model style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+static void SSDAAfterMenu(UIViewController *, UIViewController *, dispatch_block_t);
+static void SSDAChooseModels(UIViewController *host, NSDictionary *config, NSArray *models, NSString *recordID, NSDictionary *active, NSUInteger start) {
+    if (start>=models.count) { SSDAAlert(host,@"未获取到可用模型。"); return; }
+    NSUInteger end=MIN(start+30,models.count);
+    UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"选择模型" message:[NSString stringWithFormat:@"%@\n%lu–%lu / %lu",config[@"base"],(unsigned long)start+1,(unsigned long)end,(unsigned long)models.count] preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak UIAlertController *sheet=menu;
+    void (^page)(NSUInteger)=^(NSUInteger offset){
+        SSDAAfterMenu(host,sheet,^{ SSDAChooseModels(host,config,models,recordID,active,offset); });
+    };
+    if (start) [menu addAction:[UIAlertAction actionWithTitle:@"上一页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){page(start-30);}]];
+    if (end<models.count) [menu addAction:[UIAlertAction actionWithTitle:@"下一页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){page(end);}]];
+    for (NSString *model in [models subarrayWithRange:NSMakeRange(start,end-start)]) [menu addAction:[UIAlertAction actionWithTitle:model style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         NSMutableDictionary *updated=[config mutableCopy]; updated[@"model"]=model;
         NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
         NSMutableArray *rows=[[prefs arrayForKey:@"SSDirectAIKeyHistory"] mutableCopy];
@@ -171,32 +180,12 @@ static void SSDAAfterMenu(UIViewController *host, UIViewController *menu, dispat
     });
 }
 
-static NSCache *SSDAModelCache(void) {
-    static NSCache *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        cache=[NSCache new];
-        cache.countLimit=32;
-    });
-    return cache;
-}
-static NSString *SSDAModelCacheKey(NSString *base, NSString *key) {
-    NSData *bytes=[[NSString stringWithFormat:@"%@\n%@",base ?: @"",key ?: @""] dataUsingEncoding:NSUTF8StringEncoding];
-    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(bytes.bytes,(CC_LONG)bytes.length,digest);
-    NSMutableString *hex=[NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH*2];
-    for (NSUInteger i=0;i<CC_SHA256_DIGEST_LENGTH;i++) [hex appendFormat:@"%02x",digest[i]];
-    return hex;
-}
+
 static void SSDAGetModels(UIViewController *host, NSDictionary *config, NSString *recordID) {
     if (![config[@"key"] length]) { SSDAAlert(host,@"找不到该历史记录对应的钥匙串凭据。"); return; }
     NSDictionary *active=SSDirectAIInfo(NULL);
-    NSString *cacheKey=SSDAModelCacheKey(config[@"base"],config[@"key"]);
-    NSArray *cached=[SSDAModelCache() objectForKey:cacheKey];
-    if (cached.count) {
-        SSDAChooseModels(host,config,cached,recordID,active);
-        return;
-    }
+    NSArray *cached=SSCachedModels(SSModelIdentity(config[@"base"],config[@"key"]));
+    if (cached.count) { SSDAChooseModels(host,config,cached,recordID,active,0); return; }
     UIAlertController *status=[UIAlertController alertControllerWithTitle:@"正在获取模型…" message:config[@"base"] preferredStyle:UIAlertControllerStyleAlert];
     __block BOOL finished=NO; __block NSURLSessionDataTask *request=nil;
     __weak typeof(host) weakHost=host;
@@ -211,8 +200,9 @@ static void SSDAGetModels(UIViewController *host, NSDictionary *config, NSString
                 if (!status.presentingViewController && !owner.presentedViewController) [owner presentViewController:status animated:YES completion:nil];
                 return;
             }
-            [SSDAModelCache() setObject:result forKey:cacheKey];
-            void (^showModels)(void)=^{ SSDAChooseModels(owner,config,result,recordID,active); };
+            SSCacheModels(SSModelIdentity(config[@"base"],config[@"key"]),result);
+
+            void (^showModels)(void)=^{ SSDAChooseModels(owner,config,result,recordID,active,0); };
             if (status.presentingViewController) [status dismissViewControllerAnimated:NO completion:showModels];
             else if (!owner.presentedViewController) showModels();
             else {
@@ -226,10 +216,8 @@ static void SSDAGetModels(UIViewController *host, NSDictionary *config, NSString
         finished=YES;
         [request cancel];
     }]];
-    [host presentViewController:status animated:YES completion:^{
-        if (finished || status.isBeingDismissed) return;
-        request=SSDirectAIRequest(config,@"获取模型",@"",nil,@[],nil,finish);
-    }];
+    [host presentViewController:status animated:YES completion:nil];
+    if (!finished) request=SSDirectAIRequest(config,@"获取模型",@"",nil,@[],nil,finish);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(!finished){[request cancel];finish(nil,@"获取模型等待超过 12 秒。请检查网络/API 地址/Key，或手动填写模型 ID。");}
     });
@@ -382,22 +370,8 @@ NSURLSessionDataTask *SSDirectAIRequest(NSDictionary *info,NSString *action,NSSt
     BOOL list=[action isEqual:@"获取模型"];
     NSURLRequest *r=list ? SSWireRequest(info[@"base"],info[@"key"],info[@"model"],YES,nil,nil,nil,@[],&issue) : (prompt ? SSWireMediaRequest(info[@"base"],info[@"key"],model,NO,prompt,text,jpeg,history,video,&issue) : nil);
     if(!r){dispatch_async(dispatch_get_main_queue(),^{done(nil,issue ?: @"AI 任务无效");});return nil;}
-    static NSMutableDictionary *modelCache;
-    static dispatch_once_t cacheOnce;
-    dispatch_once(&cacheOnce,^{modelCache=[NSMutableDictionary dictionary];});
-    NSData *cacheIdentity=[[NSString stringWithFormat:@"%@\n%@",info[@"base"] ?: @"",info[@"key"] ?: @""] dataUsingEncoding:NSUTF8StringEncoding];
-    uint8_t cacheDigest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(cacheIdentity.bytes,(CC_LONG)cacheIdentity.length,cacheDigest);
-    NSMutableString *cacheKey=[NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH*2];
-    for(NSUInteger i=0;i<CC_SHA256_DIGEST_LENGTH;i++) [cacheKey appendFormat:@"%02x",cacheDigest[i]];
-    if(list){
-        __block NSDictionary *cached=nil;
-        @synchronized(modelCache){ cached=modelCache[cacheKey]; }
-        if([cached[@"expires"] doubleValue]>NSDate.date.timeIntervalSince1970 && [cached[@"models"] isKindOfClass:NSArray.class]){
-            dispatch_async(dispatch_get_main_queue(),^{done(cached[@"models"],nil);});
-            return nil;
-        }
-    }
+    NSArray *cached=SSCachedModels(SSModelIdentity(info[@"base"],info[@"key"]));
+    if(list && cached.count){ dispatch_async(dispatch_get_main_queue(),^{done(cached,nil);}); return nil; }
     NSMutableURLRequest *timedRequest=[r mutableCopy];
     if(list) timedRequest.timeoutInterval=10;
     static NSURLSession *session;
@@ -423,7 +397,7 @@ NSURLSessionDataTask *SSDirectAIRequest(NSDictionary *info,NSString *action,NSSt
             problem=list ? [NSString stringWithFormat:@"获取模型失败：%@ 返回 HTTP %ld（%@）。若此服务不支持 /models，请在直连配置手动填写模型 ID。",response.URL.host ?: @"API",(long)status,mime ?: @"无响应类型"] : [NSString stringWithFormat:@"AI 接口 HTTP %ld",(long)status];
         }
         else result=SSWireResult(data,info[@"base"],list,&problem);
-        if(list && [result isKindOfClass:NSArray.class]) @synchronized(modelCache){ modelCache[cacheKey]=@{@"models":result,@"expires":@(NSDate.date.timeIntervalSince1970+300)}; }
+        if(list && [result isKindOfClass:NSArray.class]) SSCacheModels(SSModelIdentity(info[@"base"],info[@"key"]),result);
         // Keep the session available for subsequent requests.
         dispatch_async(dispatch_get_main_queue(),^{done(result,problem);});
     }];
