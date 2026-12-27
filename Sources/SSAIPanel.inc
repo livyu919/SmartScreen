@@ -101,10 +101,11 @@
     [input setAccessibilityHint:@"请输入你的问题；确认发送会连同当前图片一起提交"];
     UIStackView *buttons=Row(@[Button(@"取消",^{ [weak aiClear]; }),Button(@"确认发送",^{
         SS17Panel *panel=weak; if (![panel canUseOCR] || ![panel isCurrentPhoto:photo]) return;
-        NSString *question=[input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!question.length) { [input becomeFirstResponder]; return; }
+        NSString *typed=[input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!typed.length) { [input becomeFirstResponder]; return; }
+        NSString *question=text.length ? [NSString stringWithFormat:@"%@\n\n图片识别文字：\n%@",typed,text] : typed;
         NSData *utf8=[question dataUsingEncoding:NSUTF8StringEncoding];
-        if (utf8.length>12000) { body.text=@"问题过长，请缩短后重试。"; return; }
+        if (utf8.length>12000) { body.text=@"问题和图片识别文字过长，请缩短后重试。"; return; }
         [input resignFirstResponder];
         NSDictionary *requestInfo=[panel aiDirectInfo]; if (!requestInfo) return;
         [panel aiPreparePhoto:photo ready:^(NSData *jpeg){

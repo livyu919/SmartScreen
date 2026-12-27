@@ -119,13 +119,18 @@ static void SSChatAppend(NSMutableAttributedString *doc, NSString *text, NSData 
         NSDictionary *info=[p aiDirectInfo];
         if (!info) return;
         NSString *detail=[NSString stringWithFormat:@"%@ · %@\n将发送以下问题%@，可能产生费用。\n\n%@",info[@"base"] ?: @"",info[@"model"] ?: @"",jpeg.length ? @"和图片" : @"",question];
+        void (^submit)(void)=^{
+            SS17Panel *owner=weak;
+            if (![owner canUseOCR] || (photo && ![owner isCurrentPhoto:photo])) return;
+            [owner chatReview:question photo:photo jpeg:jpeg history:history retry:^(NSString *error){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:error]; }];
+        };
+        if ([NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.tencent.mqq"]) {
+            [p aiPrompt:@"提交问题" detail:detail photo:nil button:@"确认发送" run:submit];
+            return;
+        }
         UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"提交问题" message:detail preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:nil]; }]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"确认发送" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            SS17Panel *owner=weak;
-            if (![owner canUseOCR]) return;
-            [owner chatReview:question photo:photo jpeg:jpeg history:history retry:^(NSString *error){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:error]; }];
-        }]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认发送" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){ submit(); }]];
         [p.window.rootViewController presentViewController:confirm animated:YES completion:nil];
     });
     UIButton *memoryButton=Button(SSChatMemory().length?@"记忆 ✓":@"记忆",^{
