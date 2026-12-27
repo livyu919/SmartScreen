@@ -627,11 +627,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
             NSUInteger count=(NSUInteger)ceil(duration/20.0);
             NSString *mode=video ? @"完整视频解析" : @"抽帧解析（无音频）";
             NSString *detail=[NSString stringWithFormat:@"%@ · %@\n%.1f 秒，共 %lu 段。%@\n共 %lu 次模型请求，可能产生费用。",info[@"model"],[NSURL URLWithString:info[@"base"]].host,duration,(unsigned long)count,video ? @"将连续上传全片，包含原片自带音轨。" : @"仅发送各段抽样画面，可能遗漏细节。完整音视频请切换到 Google Gemini 原生视频模型。",(unsigned long)(count+(count>1))];
-            [panel aiPrompt:mode detail:detail photo:nil button:@"确认发送" run:^{
-                if (!current()) { [weak showNotice:@"视频已切换，请重新识屏" success:NO]; return; }
-                UIView *mask=[weak aiPrompt:mode detail:@"正在准备…" photo:nil button:nil run:nil];
-                [weak dyAnalyze:asset info:info video:video count:count notes:[NSMutableArray array] mask:mask current:current question:@"请完整解析视频内容并概括主旨。"];
-            }];
+            [panel aiVideoQuestionPromptForAsset:asset info:info video:video count:count mode:mode detail:detail current:current];
         });
     }];
 }
