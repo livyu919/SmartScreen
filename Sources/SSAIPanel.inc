@@ -46,8 +46,8 @@
     list.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:list];
     NSDictionary *activeAI=SSDirectAIInfo(NULL);
-    NSString *activeModel=[activeAI[@"model"] isKindOfClass:NSString.class]?activeAI[@"model"]:@"未读取到共享模型";
-    NSString *activeBase=[activeAI[@"base"] isKindOfClass:NSString.class]?activeAI[@"base"]:@"未读取到共享 API 地址";
+    NSString *activeModel=[activeAI[@"model"] length]?activeAI[@"model"]:@"未选择模型";
+    NSString *activeBase=activeAI[@"base"] ?: @"请打开直连配置";
     [list addArrangedSubview:Label([NSString stringWithFormat:@"AI 面板 · %@ · %@",activeModel,activeBase])];
     NSArray *rows = photo ? @[@[@"图片解析",@"图片翻译"],@[@"图片问答",@"图片 OCR"],@[@"问 AI",@"新对话"],@[@"百度识图",@"Lens"]] : @[@[@"问 AI",@"新对话"],@[@"AI 分词",@"总结"],@[@"润色",@"解释",@"翻译"]];
     if (!photo && [NSBundle.mainBundle.bundleIdentifier.lowercaseString containsString:@"sileo"]) rows=[rows arrayByAddingObject:@[@"软件包翻译"]];
@@ -75,6 +75,47 @@
         [list.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
         [list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12]
     ]];
+}
+- (void)aiImageQuestionPromptWithText:(NSString *)text photo:(UIImage *)photo info:(NSDictionary *)info {
+    if (![self canUseOCR] || !photo || ![self isCurrentPhoto:photo]) return;
+    [self aiClear];
+    __weak typeof(self) weak=self;
+    UIView *mask=[[UIView alloc] initWithFrame:self.bounds];
+    mask.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    mask.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];
+    mask.accessibilityViewIsModal=YES;
+    self->_aiModal=mask;
+    [self addSubview:mask];
+    UIView *card=[UIView new]; card.translatesAutoresizingMaskIntoConstraints=NO; [mask addSubview:card]; SS17GlassBackdrop(card,22);
+    UIStackView *list=[UIStackView new]; list.axis=UILayoutConstraintAxisVertical; list.spacing=12; list.translatesAutoresizingMaskIntoConstraints=NO; [card addSubview:list];
+    NSDictionary *current=info ?: @{};
+    UILabel *heading=Label([NSString stringWithFormat:@"%@ · %@ · %@",current[@"model"] ?: @"图片问答",current[@"base"] ?: @"",@"将发送图片及问题，可能产生费用"]); heading.numberOfLines=0; [list addArrangedSubview:heading];
+    UITextView *body=[UITextView new]; body.backgroundColor=UIColor.clearColor; body.editable=NO; body.selectable=NO; body.font=[UIFont systemFontOfSize:15]; body.text=text.length ? [NSString stringWithFormat:@"图片识别内容：\n%@",text] : @"已附带当前图片"; [body.heightAnchor constraintEqualToConstant:110].active=YES; [list addArrangedSubview:body];
+    UITextView *input=[UITextView new]; input.backgroundColor=UIColor.tertiarySystemFillColor; input.layer.cornerRadius=12; input.font=[UIFont systemFontOfSize:17]; input.accessibilityLabel=@"请输入你的问题"; input.text=@""; input.delegate=(id<UITextViewDelegate>)self; [input.heightAnchor constraintEqualToConstant:100].active=YES; [list addArrangedSubview:input];
+    UILabel *placeholder=Label(@"请输入你的问题…"); placeholder.textColor=UIColor.placeholderTextColor; placeholder.userInteractionEnabled=NO; placeholder.translatesAutoresizingMaskIntoConstraints=NO; [input addSubview:placeholder]; objc_setAssociatedObject(input,@selector(aiImageQuestionPromptWithText:photo:info:),placeholder,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [NSLayoutConstraint activateConstraints:@[[placeholder.leadingAnchor constraintEqualToAnchor:input.leadingAnchor constant:5],[placeholder.topAnchor constraintEqualToAnchor:input.topAnchor constant:8]]];
+    [input setAccessibilityHint:@"请输入你的问题；确认发送会连同当前图片一起提交"];
+    UIStackView *buttons=Row(@[Button(@"取消",^{ [weak aiClear]; }),Button(@"确认发送",^{
+        SS17Panel *panel=weak; if (![panel canUseOCR] || ![panel isCurrentPhoto:photo]) return;
+        NSString *question=[input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!question.length) { [input becomeFirstResponder]; return; }
+        NSData *utf8=[question dataUsingEncoding:NSUTF8StringEncoding];
+        if (utf8.length>12000) { body.text=@"问题过长，请缩短后重试。"; return; }
+        [input resignFirstResponder];
+        NSDictionary *requestInfo=[panel aiDirectInfo]; if (!requestInfo) return;
+        [panel aiPreparePhoto:photo ready:^(NSData *jpeg){
+            SS17Panel *owner=weak; if (!owner || ![owner canUseOCR] || ![owner isCurrentPhoto:photo]) return;
+            __weak UIView *loading=[owner aiPrompt:@"图片问答" detail:@"正在连接模型…" photo:nil button:nil run:nil];
+            NSURLSessionDataTask *task=SSDirectAIRequest(requestInfo,@"图片问答",question,jpeg,@[],^(NSString *snapshot){ [weak aiStreamText:snapshot inMask:loading]; },^(id result,NSString *issue){
+                SS17Panel *currentPanel=weak; if (![currentPanel canUseOCR] || currentPanel->_aiModal!=loading) return;
+                [currentPanel aiClear];
+                if (issue || ![result isKindOfClass:NSString.class] || ![result length]) [currentPanel showNotice:issue ?: @"未收到回答" success:NO];
+                else [currentPanel aiResult:result original:question segment:NO];
+                if (!issue && [result isKindOfClass:NSString.class]) SSDARecordPanelResult(@"图片问答",question,result,requestInfo[@"base"],requestInfo[@"model"]);
+            });
+            owner->_aiCancel=^{ [task cancel]; };
+        }];
+    })]); buttons.distribution=UIStackViewDistributionFillEqually; [list addArrangedSubview:buttons];
+    [NSLayoutConstraint activateConstraints:@[[card.centerXAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerXAnchor],[card.centerYAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerYAnchor],[card.widthAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.widthAnchor multiplier:.88],[list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],[list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],[list.topAnchor constraintEqualToAnchor:card.topAnchor constant:18],[list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16]]];
 }
 - (void)aiDragPhoto:(UILongPressGestureRecognizer *)g {
     UIImage *photo=self.aiPhoto;
@@ -161,36 +202,34 @@
     __weak typeof(self) panelWeak=self;
     NSDictionary *info=[self aiDirectInfo];
     if (!info) return;
-    if ([action isEqual:@"问 AI"] || [action isEqual:@"图片问答"]) {
-        NSData *jpeg=photo ? SSChatJPEG(photo) : nil;
-        if (photo && (!jpeg.length || jpeg.length>1000000)) { [self showNotice:@"图片压缩失败或过大" success:NO]; return; }
-        __weak SS17Panel *panel=self;
-        __weak UIView *loading=[self aiPrompt:action detail:@"正在连接模型…" photo:nil button:nil run:nil];
-        NSURLSessionDataTask *task=SSDirectAIRequest(info,action,text ?: @"",jpeg,@[],^(NSString *snapshot){ [panel aiStreamText:snapshot inMask:loading]; },^(id result,NSString *issue){
-            SS17Panel *current=panel; if (![current canUseOCR] || current->_aiModal!=loading) return;
-            [current aiClear];
-            if (issue || ![result isKindOfClass:NSString.class] || ![result length]) [current showNotice:issue ?: @"未收到回答" success:NO];
-            else [current aiResult:result original:text segment:NO];
-        });
-        self->_aiCancel=^{[task cancel];};
+    if ([action isEqual:@"图片问答"]) {
+        [self aiImageQuestionPromptWithText:text photo:photo info:info];
         return;
     }
-    SS17Panel *panel=self;
-        NSString *model=info[@"model"];
-        NSString *note=[NSString stringWithFormat:@"%@ · %@\n将发送%@，可能产生费用。\n%@",info[@"base"],model,photo ? @"上图" : @"以下文字",text ?: @"需要支持视觉模型。"];
-        [panel aiPrompt:action detail:note photo:photo button:@"确认发送" run:^{
-            SS17Panel *owner=panelWeak; if (![owner canUseOCR] || (photo && ![owner isCurrentPhoto:photo])) return;
-            NSData *jpeg=photo ? SSChatJPEG(photo) : nil;
-            if (photo && (!jpeg.length || jpeg.length>1000000)) { [owner showNotice:@"图片压缩失败或过大" success:NO]; return; }
+    if ([action isEqual:@"AI"] || [action isEqual:@"问 AI"]) {
+        [self chatCompose:text photo:photo];
+        return;
+    }
+    NSString *payload=text ?: action;
+    void (^send)(void)=^{
+        SS17Panel *p=panelWeak;
+        if (![p canUseOCR] || (photo && ![p isCurrentPhoto:photo])) return;
+        [p aiPreparePhoto:photo ready:^(NSData *jpeg){
+            SS17Panel *owner=panelWeak;
+            if (!owner) return;
             __weak UIView *loading=[owner aiPrompt:action detail:@"正在连接模型…" photo:nil button:nil run:nil];
-            NSURLSessionDataTask *task=SSDirectAIRequest(info,action,text ?: action,jpeg,@[],^(NSString *snapshot){
+            NSURLSessionDataTask *task=SSDirectAIRequest(info,action,payload,jpeg,@[],^(NSString *snapshot){
                 [panelWeak aiStreamText:snapshot inMask:loading];
             },^(id result,NSString *issue){
                 SS17Panel *current=panelWeak; if (![current canUseOCR] || current->_aiModal!=loading) return;
                 [current aiClear];
                 if (issue || ![result isKindOfClass:NSString.class] || ![result length]) [current showNotice:issue ?: @"未收到回答" success:NO];
                 else [current aiResult:result original:text segment:[action isEqual:@"AI 分词"]];
+                if (!issue && [result isKindOfClass:NSString.class]) SSDARecordPanelResult(action,payload,result,info[@"base"],info[@"model"]);
             });
             owner->_aiCancel=^{[task cancel];};
         }];
+    };
+    NSString *note=[NSString stringWithFormat:@"%@ · %@\n将发送%@，可能产生费用。\n%@",info[@"base"],info[@"model"],photo ? @"上图" : @"以下文字",text ?: @"需要支持视觉模型。"];
+    [self aiPrompt:action detail:note photo:photo button:@"确认发送" run:send];
 }

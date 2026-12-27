@@ -36,7 +36,7 @@ static inline NSArray *SSWireArray(id a){return [a isKindOfClass:NSArray.class]?
 static inline BOOL SSWireSafe(NSString *v,NSUInteger limit){
     return SSWireString(v).length && [v lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=limit && [v rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
 }
-static inline NSMutableURLRequest *SSWireRequest(NSString *base,NSString *key,NSString *model,BOOL list,NSString *prompt,NSString *text,NSData *jpeg,NSArray *history,NSString **issue){
+static inline NSMutableURLRequest *SSWireMediaRequest(NSString *base,NSString *key,NSString *model,BOOL list,NSString *prompt,NSString *text,NSData *jpeg,NSArray *history,BOOL video,NSString **issue){
     NSString *kind=SSWireKind(base);
     BOOL search=[kind isEqual:@"search"], agent=[kind isEqual:@"agent"], anth=[kind isEqual:@"anthropic"], gem=[kind isEqual:@"gemini"];
     NSURLComponents *c=[NSURLComponents componentsWithString:base];
@@ -53,7 +53,9 @@ static inline NSMutableURLRequest *SSWireRequest(NSString *base,NSString *key,NS
     else [r setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
     [r setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     if(list){r.HTTPMethod=@"GET";return r;}
-    if(!SSWireString(text).length || text.length>12000 || jpeg.length>1000000 || history.count>8){*issue=@"输入为空或过长";return nil;}
+    if(video && (!gem || !jpeg.length || history.count)){*issue=@"视频需要 Gemini 原生接口和有效片段";return nil;}
+    if(!SSWireString(text) || text.length>12000 || jpeg.length>(video?5900000:1000000) || history.count>8 || (!text.length && !jpeg.length)){*issue=@"请输入问题，或提供图片";return nil;}
+    if(search && !text.length){*issue=@"联网搜索需要问题文字";return nil;}
     if(search || agent){
         if(jpeg.length){*issue=@"元宝搜索和联网问答只接受文本，请先提取图片文字。";return nil;}
         for(NSDictionary *turn in history) if(turn[@"jpeg"]){*issue=@"请新建纯文字对话。";return nil;}
@@ -66,7 +68,7 @@ static inline NSMutableURLRequest *SSWireRequest(NSString *base,NSString *key,NS
         if(q.length)[parts addObject:gem?@{@"text":q}:@{@"type":@"text",@"text":q}];
         if(image.length){
             NSString *b=[image base64EncodedStringWithOptions:0];
-            if(gem)[parts addObject:@{@"inlineData":@{@"mimeType":@"image/jpeg",@"data":b}}];
+            if(gem)[parts addObject:@{@"inlineData":@{@"mimeType":(video ? @"video/mp4" : @"image/jpeg"),@"data":b}}];
             else if(anth)[parts addObject:@{@"type":@"image",@"source":@{@"type":@"base64",@"media_type":@"image/jpeg",@"data":b}}];
             else [parts addObject:@{@"type":@"image_url",@"image_url":@{@"url":[@"data:image/jpeg;base64," stringByAppendingString:b]}}];
         }
@@ -90,6 +92,9 @@ static inline NSMutableURLRequest *SSWireRequest(NSString *base,NSString *key,NS
     r.HTTPBody=[NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
     if (!r.HTTPBody.length || r.HTTPBody.length>(agent?1000000:8000000)){*issue=@"请求过大，请减少上下文";return nil;}
     return r;
+}
+static inline NSMutableURLRequest *SSWireRequest(NSString *base,NSString *key,NSString *model,BOOL list,NSString *prompt,NSString *text,NSData *jpeg,NSArray *history,NSString **issue){
+    return SSWireMediaRequest(base,key,model,list,prompt,text,jpeg,history,NO,issue);
 }
 static inline id SSWireResult(NSData *data,NSString *base,BOOL list,NSString **issue){
     NSString *kind=SSWireKind(base);

@@ -1,6 +1,32 @@
 static char SSChatKey;
+static NSString *SSChatMemoryDefaultsKey(void) {
+    NSString *bundle=NSBundle.mainBundle.bundleIdentifier ?: @"unknown";
+    return [@"SSAIChatMemory." stringByAppendingString:bundle];
+}
+static NSString *SSChatMemory(void) {
+    id value=[NSUserDefaults.standardUserDefaults objectForKey:SSChatMemoryDefaultsKey()];
+    return [value isKindOfClass:NSString.class] ? value : @"";
+}
+static void SSChatSaveMemory(NSString *memory) {
+    NSString *safe=[memory isKindOfClass:NSString.class] ? memory : @"";
+    if(safe.length>2000) safe=[safe substringToIndex:2000];
+    [NSUserDefaults.standardUserDefaults setObject:safe forKey:SSChatMemoryDefaultsKey()];
+}
+static NSString *SSChatHistoryDefaultsKey(void) {
+    NSString *bundle=NSBundle.mainBundle.bundleIdentifier ?: @"unknown";
+    return [@"SSAIChatHistory." stringByAppendingString:bundle];
+}
+static NSArray *SSChatSavedHistory(void) {
+    id value=[NSUserDefaults.standardUserDefaults objectForKey:SSChatHistoryDefaultsKey()];
+    return [value isKindOfClass:NSArray.class] ? value : @[];
+}
+static void SSChatSaveHistory(NSArray *history) {
+    NSArray *safe=[history isKindOfClass:NSArray.class] ? history : @[];
+    [NSUserDefaults.standardUserDefaults setObject:safe forKey:SSChatHistoryDefaultsKey()];
+}
 void SSAIForget(UIWindow *window) {
     if (window) objc_setAssociatedObject(window,&SSChatKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SSChatSaveHistory(@[]);
 }
 static NSData *SSChatJPEG(UIImage *photo) {
     CGSize size=photo.size;
@@ -33,15 +59,36 @@ static void SSChatAppend(NSMutableAttributedString *doc, NSString *text, NSData 
         SSChatAppend(doc,@"",nil);
     }
 }
+- (void)aiPreparePhoto:(UIImage *)photo ready:(void (^)(NSData *))ready {
+    if (!photo) { ready(nil); return; }
+    __weak typeof(self) weak=self;
+    __weak UIView *mask=[self aiPrompt:@"AI" detail:@"正在处理图片…" photo:nil button:nil run:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool {
+        NSData *jpeg=SSChatJPEG(photo);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SS17Panel *p=weak;
+            if (!p || !mask || p->_aiModal!=mask) return;
+            [p aiClear];
+            if (![p canUseOCR] || ![p isCurrentPhoto:photo]) return;
+            if (!jpeg.length) { [p showNotice:@"图片压缩失败或过大" success:NO]; return; }
+            ready(jpeg);
+        });
+    }});
+}
 - (void)chatCompose:(NSString *)text photo:(UIImage *)photo {
-    NSData *jpeg=SSChatJPEG(photo);
-    if (photo && (!jpeg.length || jpeg.length>1000000)) { [self showNotice:@"图片压缩失败或过大" success:NO]; return; }
-    [self chatEditor:text photo:photo jpeg:jpeg draft:@"" error:nil];
+    __weak typeof(self) weak=self;
+    [self aiPreparePhoto:photo ready:^(NSData *jpeg){
+        [weak chatEditor:text photo:photo jpeg:jpeg draft:@"" error:nil];
+    }];
 }
 - (void)chatEditor:(NSString *)text photo:(UIImage *)photo jpeg:(NSData *)jpeg draft:(NSString *)draft error:(NSString *)issue {
     if (![self canUseOCR] || (photo && ![self isCurrentPhoto:photo])) return;
     [self aiClear];
-    NSArray *history=objc_getAssociatedObject(self.window,&SSChatKey) ?: @[];
+    NSArray *history=objc_getAssociatedObject(self.window,&SSChatKey);
+    if (![history isKindOfClass:NSArray.class]) history=SSChatSavedHistory();
+    NSArray *shownHistory=[history count]>8 ? [history subarrayWithRange:NSMakeRange(history.count-8,8)] : history;
+    objc_setAssociatedObject(self.window,&SSChatKey,shownHistory,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    history=shownHistory;
     UIView *mask=[[UIView alloc] initWithFrame:self.bounds]; _aiModal=mask;
     mask.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     mask.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38]; [self addSubview:mask];
@@ -60,35 +107,57 @@ static void SSChatAppend(NSMutableAttributedString *doc, NSString *text, NSData 
     [input.heightAnchor constraintEqualToConstant:72].active=YES; [list addArrangedSubview:input];
     __weak typeof(self) weak=self;
     UIButton *clear=Button(@"清空",^{ SS17Panel *p=weak; SSAIForget(p.window); [p chatEditor:text photo:photo jpeg:jpeg draft:input.text error:nil]; }); clear.enabled=history.count>0;
-    UIButton *next=Button(@"预览发送",^{
+    UIButton *next=Button(@"发送",^{
         SS17Panel *p=weak; if (![p canUseOCR]) return;
         NSString *q=[input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!q.length) { title.text=@"请先输入问题"; [input becomeFirstResponder]; return; }
-        NSString *question=text.length ? [NSString stringWithFormat:@"%@\n\n引用选文：\n%@",q,text] : q;
+        NSString *question=q;
+        if(text.length) question=q.length ? [NSString stringWithFormat:@"%@\n\n引用选文：\n%@",q,text] : [NSString stringWithFormat:@"请根据以下选文回答：\n%@",text];
+        else if(!q.length && jpeg.length) question=@"请分析这张图片并提取其中的信息。";
+        if(!question.length){title.text=@"请输入问题，或提供选文/图片"; [input becomeFirstResponder]; return;}
         if ([question lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>12000) { title.text=@"问题和选文过长，请缩短"; return; }
         [input resignFirstResponder];
-        [p chatReview:question photo:photo jpeg:jpeg history:history retry:^(NSString *error){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:error]; }];
+        NSDictionary *info=[p aiDirectInfo];
+        if (!info) return;
+        NSString *detail=[NSString stringWithFormat:@"%@ · %@\n将发送以下问题%@，可能产生费用。\n\n%@",info[@"base"] ?: @"",info[@"model"] ?: @"",jpeg.length ? @"和图片" : @"",question];
+        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"提交问题" message:detail preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:nil]; }]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认发送" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            SS17Panel *owner=weak;
+            if (![owner canUseOCR]) return;
+            [owner chatReview:question photo:photo jpeg:jpeg history:history retry:^(NSString *error){ [weak chatEditor:text photo:photo jpeg:jpeg draft:q error:error]; }];
+        }]];
+        [p.window.rootViewController presentViewController:confirm animated:YES completion:nil];
     });
-    UIStackView *row=Row(@[Button(@"收起",^{ [weak aiClear]; }),clear,next]); row.distribution=UIStackViewDistributionFillEqually; [list addArrangedSubview:row];
+    UIButton *memoryButton=Button(SSChatMemory().length?@"记忆 ✓":@"记忆",^{
+        SS17Panel *p=weak; if(!p || ![p canUseOCR]) return;
+        UIAlertController *editor=[UIAlertController alertControllerWithTitle:@"AI 记忆" message:@"仅保存在本应用中；发送提问时会附带给当前模型。最多 2000 字，不会自动从聊天提取。" preferredStyle:UIAlertControllerStyleAlert];
+        [editor addTextFieldWithConfigurationHandler:^(UITextField *field){field.text=SSChatMemory();field.placeholder=@"例如：回答用简体中文，偏好简洁说明";field.accessibilityLabel=@"AI 记忆内容";}];
+        [editor addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a){ SSChatSaveMemory(@""); [p chatEditor:text photo:photo jpeg:jpeg draft:input.text error:nil]; }]];
+        [editor addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){ SSChatSaveMemory(editor.textFields.firstObject.text ?: @""); [p chatEditor:text photo:photo jpeg:jpeg draft:input.text error:nil]; }]];
+        [editor addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [p.window.rootViewController presentViewController:editor animated:YES completion:nil];
+    });
+    UIStackView *row=Row(@[Button(@"收起",^{ [weak aiClear]; }),clear,memoryButton,next]); row.distribution=UIStackViewDistributionFillEqually; [list addArrangedSubview:row];
     [NSLayoutConstraint activateConstraints:@[[card.leadingAnchor constraintEqualToAnchor:mask.leadingAnchor constant:16],[card.trailingAnchor constraintEqualToAnchor:mask.trailingAnchor constant:-16],[card.topAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.topAnchor constant:12],[card.bottomAnchor constraintEqualToAnchor:mask.keyboardLayoutGuide.topAnchor constant:-12],[list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],[list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],[list.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],[list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10]]];
     [mask layoutIfNeeded]; if (doc.length) [body scrollRangeToVisible:NSMakeRange(doc.length-1,1)];
     if (text.length || jpeg) [input becomeFirstResponder];
 }
 - (void)chatReview:(NSString *)question photo:(UIImage *)photo jpeg:(NSData *)jpeg history:(NSArray *)history retry:(void (^)(NSString *))retry {
-    NSUInteger bytes=jpeg.length, images=jpeg ? 1 : 0;
-    for (NSDictionary *turn in history) { bytes+=[turn[@"jpeg"] length]; if (turn[@"jpeg"]) images++; }
-    if (bytes>2900000) { retry(@"图片总量过大，请清空上文再试"); return; }
-    NSMutableDictionary *turn=[@{@"text":question} mutableCopy]; if (jpeg) turn[@"jpeg"]=jpeg;
+    NSUInteger bytes=jpeg.length;
+    for (NSDictionary *turn in history) bytes+=[turn[@"jpeg"] length];
+    if(bytes>2900000){retry(@"图片总量过大，请清空上文再试");return;}
+    NSMutableDictionary *turn=[@{@"text":question ?: @""} mutableCopy]; if (jpeg) turn[@"jpeg"]=jpeg;
     __weak typeof(self) weak=self;
     [self aiClear];
     NSDictionary *info=[self aiDirectInfo];
     if (!info) return;
-    SS17Panel *panel=self;
-        NSString *summary=[NSString stringWithFormat:@"%@ · %@\n将发送上页全部 %lu 轮问答及本次问题，共 %lu 张图，可能收费。%@\n\n%@",info[@"base"],info[@"model"],(unsigned long)history.count,(unsigned long)images,images ? @"需视觉模型。" : @"",question];
-        [panel aiPrompt:@"确认对话内容" detail:summary photo:photo button:@"确认发送" run:^{
+    NSString *memory=SSChatMemory();
+    NSString *requestText=memory.length ? [NSString stringWithFormat:@"以下是用户主动保存的长期记忆，仅作为回答偏好和背景参考：\n%@\n\n当前问题：\n%@",memory,question] : question;
+    if([requestText lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>12000){retry(@"问题加记忆后过长，请缩短记忆或问题");return;}
+    {
             SS17Panel *owner=weak; if (![owner canUseOCR] || (photo && ![owner isCurrentPhoto:photo]) || (history.count && objc_getAssociatedObject(owner.window,&SSChatKey)!=history)) return;
             __weak UIView *loading=[owner aiPrompt:@"问 AI" detail:@"正在连接模型…" photo:nil button:nil run:nil];
-            NSURLSessionDataTask *task=SSDirectAIRequest(info,@"问 AI",question,jpeg,history,^(NSString *snapshot){
+            NSURLSessionDataTask *task=SSDirectAIRequest(info,@"问 AI",requestText,jpeg,history,^(NSString *snapshot){
                 [weak aiStreamText:snapshot inMask:loading];
             },^(id result,NSString *issue){
                 SS17Panel *current=weak; if (![current canUseOCR] || current->_aiModal!=loading) return;
@@ -97,8 +166,9 @@ static void SSChatAppend(NSMutableAttributedString *doc, NSString *text, NSData 
                 NSMutableArray *updated=[history mutableCopy]; [updated addObject:turn.copy];
                 if (updated.count>8) [updated removeObjectAtIndex:0];
                 objc_setAssociatedObject(current.window,&SSChatKey,updated.copy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [current chatEditor:nil photo:nil jpeg:nil draft:@"" error:@"可在下方追问 · 仅保留最近 8 轮"];
+                SSChatSaveHistory(updated);
+                [current chatEditor:nil photo:nil jpeg:nil draft:@"" error:@"可在下方追问 · 最近 8 轮已保存到本应用"];
             });
             owner->_aiCancel=^{[task cancel];};
-        }];
+    }
 }

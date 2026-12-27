@@ -1,7 +1,9 @@
 - (BOOL)canUseOCR {
     UIWindow *window = self.window;
     return window.isKeyWindow && window.windowScene.activationState == UISceneActivationStateForegroundActive &&
-        !window.windowScene.screen.isCaptured && UIApplication.sharedApplication.protectedDataAvailable;
+        (!window.windowScene.screen.isCaptured ||
+         [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.ss.iphone.ugc.aweme"]) &&
+        UIApplication.sharedApplication.protectedDataAvailable;
 }
 - (NSString *)ocrInput {
     return _picked.count ? self.selection.copy : _source.copy;

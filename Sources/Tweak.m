@@ -93,7 +93,7 @@ static BOOL Active(UIWindow *w) {
     UIApplication *app = UIApplication.sharedApplication;
     return !w.hidden && w.alpha == 1 && SSHostWindow(w) &&
         w.rootViewController && w.windowScene && w.windowScene.activationState == UISceneActivationStateForegroundActive &&
-        app.applicationState == UIApplicationStateActive && app.protectedDataAvailable && !w.windowScene.screen.isCaptured;
+        app.applicationState == UIApplicationStateActive && app.protectedDataAvailable;
 }
 
 static BOOL SSPortraitWindow(UIWindow *window) {
@@ -810,6 +810,10 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     [self refreshButton];
 }
 - (void)deactivate:(NSNotification *)note {
+    // The global capture observer refreshes the button; keep an active Douyin scan intact.
+    if ([note.name isEqual:UIScreenCapturedDidChangeNotification] &&
+        [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.ss.iphone.ugc.aweme"] &&
+        Active(self.view)) return;
     if (([note.name isEqual:UIWindowDidResignKeyNotification] || [note.name isEqual:UIWindowDidBecomeHiddenNotification]) && note.object != self.view) return;
     if ([note.object isKindOfClass:UIScene.class] && note.object != self.view.windowScene) return;
     SSAIForget(self.view);
