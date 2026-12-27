@@ -1298,14 +1298,14 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     _photoShortcut.layer.cornerRadius = 20; [_overview addSubview:_photoShortcut];
     _inlineSelection.edgeAccessory = _photoShortcut;
     UILayoutGuide *safe = _overview.safeAreaLayoutGuide;
-    NSLayoutConstraint *ideal = [_quickBar.widthAnchor constraintEqualToConstant:tools.count >= 3 ? 358 : (tools.count == 2 ? 264 : 154)];
+    NSLayoutConstraint *ideal = [_quickBar.widthAnchor constraintEqualToConstant:tools.count >= 3 ? 430 : (tools.count == 2 ? 264 : 154)];
     ideal.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
         ideal,
-        [_quickBar.heightAnchor constraintEqualToConstant:48],
+        [_quickBar.heightAnchor constraintEqualToConstant:58],
         [_quickBar.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
         [_quickBar.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-36],
-        [_quickBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10],
+        [_quickBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-24],
         [_photoShortcut.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
         [_photoShortcut.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
         [_photoShortcut.heightAnchor constraintEqualToConstant:40]]];
