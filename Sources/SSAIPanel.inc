@@ -50,6 +50,7 @@
     NSString *activeBase=activeAI[@"base"] ?: @"请打开直连配置";
     [list addArrangedSubview:Label([NSString stringWithFormat:@"AI 面板 · %@ · %@",activeModel,activeBase])];
     NSArray *rows = photo ? @[@[@"图片解析",@"图片翻译"],@[@"图片问答",@"图片 OCR"],@[@"问 AI",@"新对话"],@[@"百度识图",@"Lens"]] : @[@[@"问 AI",@"新对话"],@[@"AI 分词",@"总结"],@[@"润色",@"解释",@"翻译"]];
+    rows = [rows arrayByAddingObject:@[@"视频解析"]];
     if (!photo && [NSBundle.mainBundle.bundleIdentifier.lowercaseString containsString:@"sileo"]) rows=[rows arrayByAddingObject:@[@"软件包翻译"]];
     __weak SS17Panel *weak = self;
     for (NSArray *names in rows) {
@@ -59,6 +60,10 @@
             [row addArrangedSubview:Button(name, ^{
                 SS17Panel *panel = weak;
                 [panel aiClear];
+                if ([name isEqualToString:@"视频解析"]) {
+                    [panel aiVideoQuestionPrompt];
+                    return;
+                }
                 [panel aiDrop:name text:text photo:photo];
             })];
         }
@@ -113,6 +118,54 @@
                 if (!issue && [result isKindOfClass:NSString.class]) SSDARecordPanelResult(@"图片问答",question,result,requestInfo[@"base"],requestInfo[@"model"]);
             });
             owner->_aiCancel=^{ [task cancel]; };
+        }];
+    })]); buttons.distribution=UIStackViewDistributionFillEqually; [list addArrangedSubview:buttons];
+    [NSLayoutConstraint activateConstraints:@[[card.centerXAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerXAnchor],[card.centerYAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerYAnchor],[card.widthAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.widthAnchor multiplier:.88],[list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],[list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],[list.topAnchor constraintEqualToAnchor:card.topAnchor constant:18],[list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16]]];
+}
+- (void)textViewDidChange:(UITextView *)textView {
+    UILabel *placeholder=objc_getAssociatedObject(textView,@selector(aiImageQuestionPromptWithText:photo:info:));
+    placeholder.hidden=textView.text.length>0;
+}
+- (void)aiVideoQuestionPrompt {
+    if (![self canUseOCR] || _aiModal) return;
+    id source=SSDYSource(self.window);
+    AVAsset *asset=SSDYAsset(source);
+    if (!source || !asset) { [self showNotice:@"未找到当前播放源，请播放后重试" success:NO]; return; }
+    __weak typeof(self) weak=self;
+    BOOL (^current)(void)=^BOOL{ SS17Panel *p=weak; return p.window && [p canUseOCR] && SSDYSource(p.window)==source; };
+    NSDictionary *info=[self aiDirectInfo]; if (!info) return;
+    NSString *kind=SSWireKind(info[@"base"]);
+    if ([@[@"search",@"agent"] containsObject:kind]) { [self showNotice:@"当前接口仅支持文字，请切换到视觉模型" success:NO]; return; }
+    [self aiClear];
+    UIView *mask=[[UIView alloc] initWithFrame:self.bounds]; mask.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; mask.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38]; mask.accessibilityViewIsModal=YES; self->_aiModal=mask; [self addSubview:mask];
+    UIView *card=[UIView new]; card.translatesAutoresizingMaskIntoConstraints=NO; [mask addSubview:card]; SS17GlassBackdrop(card,22);
+    UIStackView *list=[UIStackView new]; list.axis=UILayoutConstraintAxisVertical; list.spacing=12; list.translatesAutoresizingMaskIntoConstraints=NO; [card addSubview:list];
+    NSString *mode=[kind isEqual:@"gemini"] ? @"完整音视频解析" : @"抽帧解析（不含音频）";
+    NSString *host=[NSURL URLWithString:info[@"base"] ?: @""] .host ?: @"";
+    UILabel *heading=Label([NSString stringWithFormat:@"视频解析 · %@ · %@\n%@\n将按约 20 秒分段分析，可能产生多次模型请求及费用。",info[@"model"] ?: @"",host,mode]); heading.numberOfLines=0; [list addArrangedSubview:heading];
+    UITextView *input=[UITextView new]; input.backgroundColor=UIColor.tertiarySystemFillColor; input.layer.cornerRadius=12; input.font=[UIFont systemFontOfSize:17]; input.accessibilityLabel=@"请输入你的问题"; input.delegate=(id<UITextViewDelegate>)self; input.text=@""; [input.heightAnchor constraintEqualToConstant:110].active=YES; [list addArrangedSubview:input];
+    UILabel *placeholder=Label(@"请输入你希望如何解析这段视频…"); placeholder.textColor=UIColor.placeholderTextColor; placeholder.userInteractionEnabled=NO; placeholder.translatesAutoresizingMaskIntoConstraints=NO; [input addSubview:placeholder]; objc_setAssociatedObject(input,@selector(aiImageQuestionPromptWithText:photo:info:),placeholder,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [NSLayoutConstraint activateConstraints:@[[placeholder.leadingAnchor constraintEqualToAnchor:input.leadingAnchor constant:5],[placeholder.topAnchor constraintEqualToAnchor:input.topAnchor constant:8]]];
+    input.accessibilityHint=@"输入问题后点击确认发送，问题会随视频分段提交";
+    UIStackView *buttons=Row(@[Button(@"取消",^{ [weak aiClear]; }),Button(@"确认发送",^{
+        SS17Panel *p=weak; if (!p || ![p canUseOCR] || !current()) return;
+        NSString *question=[input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!question.length) { [input becomeFirstResponder]; return; }
+        if ([question lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>12000) { [p showNotice:@"问题过长，请缩短后重试" success:NO]; return; }
+        [input resignFirstResponder];
+        AVAsset *capturedAsset=asset; NSDictionary *capturedInfo=info; BOOL video=[kind isEqual:@"gemini"];
+        UIView *loading=[p aiPrompt:@"视频解析" detail:@"正在读取视频时长…" photo:nil button:nil run:nil];
+        [capturedAsset loadValuesAsynchronouslyForKeys:@[@"duration"] completionHandler:^{
+            NSError *error=nil; BOOL loaded=[capturedAsset statusOfValueForKey:@"duration" error:&error]==AVKeyValueStatusLoaded; double duration=loaded ? CMTimeGetSeconds(capturedAsset.duration) : 0;
+            dispatch_async(dispatch_get_main_queue(),^{
+                SS17Panel *owner=weak; if (!owner || owner->_aiModal!=loading) return;
+                if (!loaded || !isfinite(duration) || duration<=0 || duration>7200 || capturedAsset.hasProtectedContent) { [owner aiClear]; [owner showNotice:loaded ? @"仅支持时长明确、两小时以内的非受保护视频" : @"无法读取视频时长" success:NO]; return; }
+                if (!current()) { [owner aiClear]; [owner showNotice:@"视频已切换，已取消解析" success:NO]; return; }
+                NSUInteger count=(NSUInteger)ceil(duration/20.0);
+                NSString *detail=[NSString stringWithFormat:@"问题：%@\n共 %lu 段。%@",question,(unsigned long)count,video ? @"将上传视频片段并结合原音轨。" : @"将抽取各段画面，不分析音频。"];
+                UIView *confirmed=[owner aiPrompt:mode detail:detail photo:nil button:nil run:nil];
+                [owner aiStreamText:@"正在准备视频片段…" inMask:confirmed];
+                [owner dyAnalyze:capturedAsset info:capturedInfo video:video count:count notes:[NSMutableArray array] mask:confirmed current:current question:question];
+            });
         }];
     })]); buttons.distribution=UIStackViewDistributionFillEqually; [list addArrangedSubview:buttons];
     [NSLayoutConstraint activateConstraints:@[[card.centerXAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerXAnchor],[card.centerYAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.centerYAnchor],[card.widthAnchor constraintEqualToAnchor:mask.safeAreaLayoutGuide.widthAnchor multiplier:.88],[list.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],[list.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],[list.topAnchor constraintEqualToAnchor:card.topAnchor constant:18],[list.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16]]];

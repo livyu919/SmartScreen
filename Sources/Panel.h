@@ -15,6 +15,7 @@ void SSAIForget(UIWindow *window);
 @property(nonatomic,strong) UIImage *visiblePage;
 @property(nonatomic,weak) UIImage *aiPhoto;
 - (void)aiDrop:(NSString *)action text:(NSString *)text photo:(UIImage *)photo;
+- (void)aiVideoQuestionPrompt;
 @property(nonatomic) BOOL douyinPlayback;
 @property(nonatomic,copy) void (^webQR)(void);
 - (void)receiveWebQR:(UIImage *)image error:(NSString *)error;
