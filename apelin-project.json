@@ -223,7 +223,7 @@
   "package": {
     "id": "com.user.smartscreen",
     "name": "智慧识屏",
-    "version": "1.2.0",
+    "version": "2.0.0",
     "maintainerScripts": {
       "postinst": "Service/postinst",
       "prerm": "Service/prerm"
