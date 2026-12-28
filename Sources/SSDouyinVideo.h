@@ -53,9 +53,23 @@ static id SSDYSource(UIWindow *window) {
     if (models.count==1) return models.firstObject;
     return items.count==1 ? items.firstObject : nil;
 }
+static NSURL *SSDYSourceURL(id source) {
+    if ([source isKindOfClass:AVPlayerItem.class]) {
+        AVAsset *asset=((AVPlayerItem *)source).asset;
+        return [asset isKindOfClass:AVURLAsset.class] ? ((AVURLAsset *)asset).URL : nil;
+    }
+    return SSDYURL(SSDYValue(source,@"video"));
+}
+static BOOL SSDYSameSource(UIWindow *window,id source) {
+    if (!window || !source) return NO;
+    id current=SSDYSource(window);
+    if (current==source) return YES;
+    NSURL *expected=SSDYSourceURL(source), *actual=SSDYSourceURL(current);
+    return expected && actual && [expected.absoluteString isEqualToString:actual.absoluteString];
+}
 static AVAsset *SSDYAsset(id source) {
     if ([source isKindOfClass:AVPlayerItem.class]) return ((AVPlayerItem *)source).asset;
-    NSURL *url = SSDYURL(SSDYValue(source,@"video"));
+    NSURL *url = SSDYSourceURL(source);
     return url ? [AVURLAsset URLAssetWithURL:url options:nil] : nil;
 }
 @interface SS17Movie : NSObject

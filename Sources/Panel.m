@@ -586,7 +586,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak typeof(self) weak = self;
     BOOL (^current)(void) = ^BOOL{
         SS17Panel *panel = weak;
-        return panel.window && (!button || button.window == panel.window) && [panel canUseOCR] && SSDYSource(panel.window) == source;
+        return panel.window && (!button || button.window == panel.window) && [panel canUseOCR] && SSDYSameSource(panel.window,source);
     };
     if (!current()) { [self showNotice:@"视频已切换，请重新识屏" success:NO]; return; }
     button.enabled = NO;
@@ -739,7 +739,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
     __weak typeof(self) weak = self;
     BOOL (^current)(void) = ^BOOL{
         SS17Panel *panel = weak;
-        return panel.window && button.window == panel.window && [panel canUseOCR] && SSDYSource(panel.window) == source;
+        return panel.window && button.window == panel.window && [panel canUseOCR] && SSDYSameSource(panel.window,source);
     };
     if (!current()) { [self showNotice:@"视频已切换，请重新识屏" success:NO]; return; }
     button.enabled = NO;
@@ -1221,7 +1221,7 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         UIButton *video = [UIButton buttonWithType:UIButtonTypeSystem];
         video.configuration = words.configuration.copy;
         __weak UIButton *anchor = video;
-        __weak id original = SSDYSource(self.window);
+        __strong id original = SSDYSource(self.window);
         [video addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
             [weak saveDouyinSource:original button:anchor];
         }] forControlEvents:UIControlEventTouchUpInside];

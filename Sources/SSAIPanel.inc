@@ -134,7 +134,7 @@
     AVAsset *asset=SSDYAsset(source);
     if (!source || !asset) { [self showNotice:@"未找到当前播放源，请播放后重试" success:NO]; return; }
     __weak typeof(self) weak=self;
-    BOOL (^current)(void)=^BOOL{ SS17Panel *p=weak; return p.window && [p canUseOCR] && SSDYSource(p.window)==source; };
+    BOOL (^current)(void)=^BOOL{ SS17Panel *p=weak; return p.window && [p canUseOCR] && SSDYSameSource(p.window,source); };
     NSDictionary *info=[self aiDirectInfo]; if (!info) return;
     NSString *kind=SSWireKind(info[@"base"]);
     if ([@[@"search",@"agent"] containsObject:kind]) { [self showNotice:@"当前接口仅支持文字，请切换到视觉模型" success:NO]; return; }
