@@ -1217,6 +1217,25 @@ static NSURL *SSBrowserSearchURL(NSString *text) {
         [actions addObject:qrButton];
         tools = actions;
     }
+    if (!partial && self.douyinStaticPhoto && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"]) {
+        UIButton *extract = [UIButton buttonWithType:UIButtonTypeSystem];
+        extract.configuration = photo.configuration.copy;
+        extract.configuration.title = @"提取图片";
+        [extract addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
+            SS17Panel *panel = weak;
+            if (![panel canUseOCR] || !panel->_pictures.count) return;
+            [panel offerPictures:panel->_pictures texts:panel->_captions];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        tools = @[words,extract,photo,qrButton];
+        for (UIButton *tool in tools) {
+            UIButtonConfiguration *style = tool.configuration;
+            style.image = nil;
+            if (tool == words) style.title = @"分词";
+            if (tool == photo) style.title = @"图片";
+            if (tool == qrButton) style.title = @"扫码";
+            tool.configuration = style;
+        }
+    }
     if (!partial && self.douyinPlayback && [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqual:@"com.ss.iphone.ugc.aweme"]) {
         UIButton *video = [UIButton buttonWithType:UIButtonTypeSystem];
         video.configuration = words.configuration.copy;

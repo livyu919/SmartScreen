@@ -1084,6 +1084,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             edge.imageScanActive = NO;
             if (singlePreview) panel.aiPhoto=pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
             panel.douyinPlayback = douyin && videoFrame && target == window;
+            panel.douyinStaticPhoto = douyin && !videoFrame && target == window && pictures.count > 0;
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
                 CGRect region = target == window && CGRectIsNull(crop) ? CGRectNull : [panel convertRect:scanFrame fromView:window];
