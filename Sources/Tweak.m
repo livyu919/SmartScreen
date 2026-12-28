@@ -991,7 +991,12 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     if (!videoFrame && target == w) SSPictureRects(target,target,visible,regions,&imageBudget,0,SSImageViewer(w));
     if (imageBudget <= 0) [regions removeAllObjects];
     if (regions.count > 3) [regions removeObjectsInRange:NSMakeRange(3,regions.count-3)];
-    BOOL singlePreview=target==w && !videoFrame && regions.count==1 && SSImageViewer(w);
+    if (douyin && !videoFrame && target == w && regions.count) {
+        visible = regions.firstObject.CGRectValue;
+        size = visible.size;
+        scanFrame = [target convertRect:visible toView:w];
+    }
+    BOOL singlePreview=target==w && !videoFrame && regions.count==1 && (SSImageViewer(w) || douyin);
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
