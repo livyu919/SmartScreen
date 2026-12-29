@@ -306,6 +306,21 @@ static void SSCollectRail(UIView *v, UIWindow *w, NSMutableArray<UIView *> *item
     }
 }
 
+static UIImage *SSDouyinNativePhoto(UIView *root, CGRect region, UIView *target, int *budget, int depth) {
+    if (!root || !budget || --*budget < 0 || depth > 80 || root.hidden || root.alpha < .05) return nil;
+    CGRect box = [root convertRect:root.bounds toView:target];
+    if (!CGRectContainsPoint(box,CGPointMake(CGRectGetMidX(region),CGRectGetMidY(region)))) return nil;
+    for (UIView *child in root.subviews.reverseObjectEnumerator) {
+        UIImage *photo = SSDouyinNativePhoto(child,region,target,budget,depth+1);
+        if (photo) return photo;
+    }
+    if ([root isKindOfClass:UIImageView.class]) {
+        UIImage *photo = [(UIImageView *)root image];
+        if (photo.CGImage && !photo.images.count && !photo.isSymbolImage && ![(UIImageView *)root isAnimating]) return photo;
+    }
+    return nil;
+}
+
 static BOOL SSValidTarget(UIWindow *w, UIView *target, BOOL playback) {
     if (PageBlock(w,playback ? SSPlayback : (target != w))) return NO;
     if (target == w) return YES;
@@ -997,6 +1012,11 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         scanFrame = [target convertRect:visible toView:w];
     }
     BOOL singlePreview=target==w && !videoFrame && regions.count==1 && (SSImageViewer(w) || douyin);
+    UIImage *douyinNative = nil;
+    if (douyin && !videoFrame && target == w && regions.count) {
+        int nativeBudget = 6000;
+        douyinNative = SSDouyinNativePhoto(target,visible,target,&nativeBudget,0);
+    }
     ClockStage("ocr-start");
     if (![SSOptions()[@"silent"] boolValue]) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
@@ -1086,8 +1106,12 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         }
         edge.ball.hidden = YES;
         edge.panel = panel;
-            edge.imageScanActive = NO;
-            if (singlePreview) panel.aiPhoto=pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
+        if (douyinNative && pictures.count) {
+            pictures[0] = douyinNative;
+            if (captions.count) captions[0] = @"";
+        }
+        edge.imageScanActive = NO;
+            if (singlePreview) panel.aiPhoto=douyinNative ?: pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
             panel.douyinPlayback = douyin && videoFrame && target == window;
             panel.douyinStaticPhoto = douyin && !videoFrame && target == window && pictures.count > 0;
             // Only full-window scans have a matching, exportable background.
