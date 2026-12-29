@@ -1013,7 +1013,7 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
     }
     BOOL singlePreview=target==w && !videoFrame && regions.count==1 && (SSImageViewer(w) || douyin);
     UIImage *douyinNative = nil;
-    if (douyin && !videoFrame && target == w && regions.count) {
+    if (douyin && !videoFrame && target == w) {
         int nativeBudget = 6000;
         douyinNative = SSDouyinNativePhoto(target,visible,target,&nativeBudget,0);
     }
@@ -1106,14 +1106,17 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
         }
         edge.ball.hidden = YES;
         edge.panel = panel;
-        if (douyinNative && pictures.count) {
+        if (douyinNative && !pictures.count) {
+            [pictures addObject:douyinNative];
+            [captions addObject:@""];
+        } else if (douyinNative && pictures.count) {
             pictures[0] = douyinNative;
             if (captions.count) captions[0] = @"";
         }
         edge.imageScanActive = NO;
             if (singlePreview) panel.aiPhoto=douyinNative ?: pictures.firstObject ?: (CGRectEqualToRect(visible,[regions.firstObject CGRectValue]) ? image : nil);
             panel.douyinPlayback = douyin && videoFrame && target == window;
-            panel.douyinStaticPhoto = douyin && !videoFrame && target == window && pictures.count > 0;
+            panel.douyinStaticPhoto = douyin && !videoFrame && target == window && (pictures.count > 0 || douyinNative != nil);
             // Only full-window scans have a matching, exportable background.
             if (target == window || rows.count || codes.count) {
                 CGRect region = target == window && CGRectIsNull(crop) ? CGRectNull : [panel convertRect:scanFrame fromView:window];
