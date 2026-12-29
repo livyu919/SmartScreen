@@ -306,17 +306,26 @@ static void SSCollectRail(UIView *v, UIWindow *w, NSMutableArray<UIView *> *item
     }
 }
 
+static BOOL SSFindPhotoBadge(UIView *root, int *budget, int depth) {
+    if (!root || !budget || --*budget < 0 || depth > 80 || root.hidden || root.alpha < .05) return NO;
+    if ([root isKindOfClass:UILabel.class] && [[(UILabel *)root text] containsString:@"图文"]) return YES;
+    for (UIView *child in root.subviews) if (SSFindPhotoBadge(child,budget,depth+1)) return YES;
+    return NO;
+}
+
 static UIImage *SSDouyinNativePhoto(UIView *root, CGRect region, UIView *target, int *budget, int depth) {
     if (!root || !budget || --*budget < 0 || depth > 80 || root.hidden || root.alpha < .05) return nil;
     CGRect box = [root convertRect:root.bounds toView:target];
-    if (!CGRectContainsPoint(box,CGPointMake(CGRectGetMidX(region),CGRectGetMidY(region)))) return nil;
+    CGRect shown = CGRectIntersection(box,region);
+    if (CGRectIsEmpty(shown)) return nil;
+    if ([root isKindOfClass:UIImageView.class]) {
+        UIImage *photo = [(UIImageView *)root image];
+        if (photo.CGImage && !photo.images.count && !photo.isSymbolImage && ![(UIImageView *)root isAnimating] &&
+            photo.size.width >= 160 && photo.size.height >= 160 && shown.size.width >= 160 && shown.size.height >= 160) return photo;
+    }
     for (UIView *child in root.subviews.reverseObjectEnumerator) {
         UIImage *photo = SSDouyinNativePhoto(child,region,target,budget,depth+1);
         if (photo) return photo;
-    }
-    if ([root isKindOfClass:UIImageView.class]) {
-        UIImage *photo = [(UIImageView *)root image];
-        if (photo.CGImage && !photo.images.count && !photo.isSymbolImage && ![(UIImageView *)root isAnimating]) return photo;
     }
     return nil;
 }
@@ -984,7 +993,12 @@ static UIView *SSDragFind(UIView *v, CGPoint point, BOOL photo, int depth, int *
             if (!feed || bottom-top < 180 || (rail.count < 3 && rail.firstObject.bounds.size.height < 180)) [rail removeAllObjects];
         }
     }
-    BOOL videoFrame = playback || rail.count > 0;
+    BOOL douyinPhotoPost = NO;
+    if (douyin) {
+        int badgeBudget = 6000;
+        douyinPhotoPost = SSFindPhotoBadge(w,&badgeBudget,0);
+    }
+    BOOL videoFrame = playback || (rail.count > 0 && !douyinPhotoPost);
     UIImage *image;
     @try {
         [UIView performWithoutAnimation:^{ for (UIView *item in rail) item.layer.hidden = YES; }];
