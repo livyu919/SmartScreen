@@ -1822,7 +1822,37 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
 - (void)shareSelectedWeb:(NSString *)text fromButton:(UIButton *)button {
     NSString *term = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![self canUseOCR] || !term.length) return;
-    [self shareItem:SSShareValue(text) fromButton:button];
+    id item = SSShareValue(term);
+    NSURL *web = [item isKindOfClass:NSURL.class] ? item : nil;
+    if (web && ![@[@"http",@"https"] containsObject:web.scheme.lowercaseString]) {
+        [self shareItem:item fromButton:button]; return;
+    }
+    BOOL search = !web;
+    if (search) web = SSBrowserSearchURL(term);
+    NSURLComponents *target = web ? [NSURLComponents componentsWithURL:web resolvingAgainstBaseURL:NO] : nil;
+    if (!target.host.length) { [self shareItem:item fromButton:button]; return; }
+    target.scheme = [target.scheme.lowercaseString isEqualToString:@"https"] ? @"googlechromes" : @"googlechrome";
+    NSURL *chrome = target.URL;
+    UIWindow *window = self.window;
+    UIViewController *vc = window.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    if (!chrome || !window || button.window != window || vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"分享打开" message:search ? @"可在 Chrome 中用百度搜索选中文字，或分享原文。" : nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:search ? @"用谷歌浏览器搜索" : @"用谷歌浏览器打开" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if (self.window != window || ![self canUseOCR]) return;
+        [UIApplication.sharedApplication openURL:chrome options:@{} completionHandler:^(BOOL ok){
+            if (self.window != window) return;
+            if (ok) [self removeFromSuperview];
+            else [self showNotice:@"无法启动 Chrome，请确认已安装谷歌浏览器" success:NO];
+        }];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"系统分享…" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        [vc dismissViewControllerAnimated:YES completion:^{ if (self.window == window) [self shareItem:item fromButton:button]; }];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = button;
+    menu.popoverPresentationController.sourceRect = button.bounds;
+    [vc presentViewController:menu animated:YES completion:nil];
 }
 - (void)openSearchSheet:(NSURL *)url title:(NSString *)title {
     if (![self canUseOCR] || !url || _sheetView) return;
