@@ -1831,19 +1831,39 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     if (search) web = SSBrowserSearchURL(term);
     NSURLComponents *target = web ? [NSURLComponents componentsWithURL:web resolvingAgainstBaseURL:NO] : nil;
     if (!target.host.length) { [self shareItem:item fromButton:button]; return; }
-    target.scheme = [target.scheme.lowercaseString isEqualToString:@"https"] ? @"googlechromes" : @"googlechrome";
-    NSURL *chrome = target.URL;
+    NSURLComponents *chromeTarget = target.copy;
+    chromeTarget.scheme = [target.scheme.lowercaseString isEqualToString:@"https"] ? @"googlechromes" : @"googlechrome";
+    NSURL *chrome = chromeTarget.URL;
+    NSURLComponents *reynardTarget = target.copy;
+    reynardTarget.scheme = @"reynard";
+    NSURL *reynard = reynardTarget.URL;
     UIWindow *window = self.window;
     UIViewController *vc = window.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
-    if (!chrome || !window || button.window != window || vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"分享打开" message:search ? @"可在 Chrome 中用百度搜索选中文字，或分享原文。" : nil preferredStyle:UIAlertControllerStyleActionSheet];
+    if (!chrome || !reynard || !window || button.window != window || vc.viewIfLoaded.window != window || vc.isBeingDismissed || vc.isBeingPresented) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"分享打开" message:search ? @"选择浏览器搜索选中文字，或使用系统分享。" : nil preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:search ? @"用谷歌浏览器搜索" : @"用谷歌浏览器打开" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         if (self.window != window || ![self canUseOCR]) return;
         [UIApplication.sharedApplication openURL:chrome options:@{} completionHandler:^(BOOL ok){
             if (self.window != window) return;
             if (ok) [self removeFromSuperview];
             else [self showNotice:@"无法启动 Chrome，请确认已安装谷歌浏览器" success:NO];
+        }];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:search ? @"用 Reynard 搜索" : @"用 Reynard 打开" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if (self.window != window || ![self canUseOCR]) return;
+        [UIApplication.sharedApplication openURL:reynard options:@{} completionHandler:^(BOOL ok){
+            if (self.window != window) return;
+            if (ok) [self removeFromSuperview];
+            else [self showNotice:@"无法启动 Reynard，请确认已安装应用" success:NO];
+        }];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:search ? @"用 Safari 搜索" : @"用 Safari 打开" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if (self.window != window || ![self canUseOCR]) return;
+        [UIApplication.sharedApplication openURL:web options:@{} completionHandler:^(BOOL ok){
+            if (self.window != window) return;
+            if (ok) [self removeFromSuperview];
+            else [self showNotice:@"无法启动 Safari" success:NO];
         }];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"系统分享…" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
