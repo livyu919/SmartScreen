@@ -1834,8 +1834,8 @@ static UIViewController *SSPhotoPresenter(UIWindow *window) {
     NSURLComponents *chromeTarget = target.copy;
     chromeTarget.scheme = [target.scheme.lowercaseString isEqualToString:@"https"] ? @"googlechromes" : @"googlechrome";
     NSURL *chrome = chromeTarget.URL;
-    NSURLComponents *reynardTarget = target.copy;
-    reynardTarget.scheme = @"reynard";
+    NSURLComponents *reynardTarget = [NSURLComponents componentsWithString:@"reynard://open"];
+    reynardTarget.queryItems = @[[NSURLQueryItem queryItemWithName:@"url" value:target.URL.absoluteString]];
     NSURL *reynard = reynardTarget.URL;
     UIWindow *window = self.window;
     UIViewController *vc = window.rootViewController;
